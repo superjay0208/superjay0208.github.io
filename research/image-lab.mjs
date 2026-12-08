@@ -1,7 +1,8 @@
 import { createRng, haar2D, inverseHaar2D } from './math.mjs';
 import { bindHorizontalControl } from './direct-input.mjs';
 
-const SIZE = 64;
+export const FIELD_SIZE = 64;
+const SIZE = FIELD_SIZE;
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const COLORS = {
   ivory: [233, 234, 211],
@@ -77,6 +78,15 @@ export function retainHaarDetails(transform, percent, targetBuffer = null) {
   coefficients[0] = transform.coefficients[0];
   for (let i = 0; i < keep; i++) coefficients[ordered[i]] = transform.coefficients[ordered[i]];
   return { ...transform, coefficients, retained: keep };
+}
+
+export function paintField(ctx, values, x, y, width) {
+  const columns = Math.sqrt(values.length);
+  const cell = width / columns;
+  for (let i = 0; i < values.length; i++) {
+    ctx.fillStyle = cssColor(intensityColor(values[i]));
+    ctx.fillRect(x + i % columns * cell, y + Math.floor(i / columns) * cell, cell * .94, cell * .94);
+  }
 }
 
 function intensityColor(value) {
@@ -363,11 +373,11 @@ export function initHeroArt({ motionEnabled = () => !matchMedia('(prefers-reduce
   for (const raster of [originalRaster, coefficientRaster, distributionRaster]) { raster.width = width; raster.height = height; }
   const originalContext = originalRaster.getContext('2d'), coefficientContext = coefficientRaster.getContext('2d'), distributionContext = distributionRaster.getContext('2d');
   if (!originalContext || !coefficientContext || !distributionContext) return () => {};
+  paintField(originalContext, original, gridLeft, gridTop, gridSize);
   const particlesByColor = new Map();
   let dcParticle;
   for (let index = 0; index < original.length; index++) {
     const x = gridLeft + (index % SIZE) * cell, y = gridTop + Math.floor(index / SIZE) * cell;
-    originalContext.fillStyle = cssColor(intensityColor(original[index])); originalContext.fillRect(x, y, cell * .94, cell * .94);
     const color = cssColor(coefficientColor(transform.coefficients[index], detailMaximum));
     coefficientContext.fillStyle = color; coefficientContext.fillRect(x, y, cell * .94, cell * .94);
     const target = index ? targetList[index - 1] : { x, y };

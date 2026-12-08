@@ -136,7 +136,7 @@ function makeShutters(scene) {
         float bars=1.-smoothstep(.022+open*.14,.022+open*.14+penumbra*.57,slot);
         float range=smoothstep(.02,.13,forward)*(1.-smoothstep(.62,.98,forward));
         float grainValue=texture2D(grain,ground*2.).r;
-        gl_FragColor=vec4(1.,.135,.041,edge*range*(.05+bars)*(.055+.48*open)*(.37+.72*grainValue));
+        gl_FragColor=vec4(1.,.135,.041,edge*range*(.05+bars)*(.040+.37*open)*(.44+.54*grainValue));
       }`,
   });
   const pool = new THREE.Mesh(new THREE.PlaneGeometry(5.1, 6.8), spill);
@@ -204,11 +204,14 @@ function makeArchivePaper(tray) {
     positions.setZ(i, 0.24 * Math.abs(x + 0.035) + 0.42 * y * y + 0.2 * x * y);
   }
   geometry.computeVertexNormals();
-  const { surface, depth } = makePaperMaterials(texture, PAPER_VARIANTS);
+  const { surface, depth } = makePaperMaterials(texture);
   const sheets = new THREE.InstancedMesh(geometry, surface, STACK_SIZE + PAPER_LIMIT);
   const curl = new THREE.InstancedBufferAttribute(new Float32Array((STACK_SIZE + PAPER_LIMIT) * 2), 2);
   curl.setUsage(THREE.DynamicDrawUsage);
   geometry.setAttribute('paperCurl', curl);
+  const printPage = new THREE.InstancedBufferAttribute(new Float32Array(STACK_SIZE + PAPER_LIMIT), 1);
+  printPage.setUsage(THREE.DynamicDrawUsage);
+  geometry.setAttribute('paperPage', printPage);
   sheets.count = STACK_SIZE;
   sheets.castShadow = true;
   sheets.receiveShadow = true;
@@ -223,6 +226,7 @@ function makeArchivePaper(tray) {
     transform.rotation.set(-Math.PI / 2, 0, (noise() - 0.5) * 1.3);
     transform.updateMatrix();
     sheets.setMatrixAt(i, transform.matrix);
+    printPage.setX(i, i);
   }
   const wind = new THREE.Vector3();
   const target = new THREE.Vector3(-0.95, 0.34, -0.38);
@@ -243,7 +247,9 @@ function makeArchivePaper(tray) {
     roll: 0,
     phase: 0,
     size: 0,
+    page: 0,
   }));
+  let nextPage = STACK_SIZE;
   let timeToNext = 0;
   let phone = false;
 
@@ -259,6 +265,8 @@ function makeArchivePaper(tray) {
 
   function launch(sheet) {
     sheet.age = 0;
+    sheet.page = nextPage;
+    nextPage = (nextPage + 1) % PAPER_VARIANTS;
     sheet.life = 2.2 + noise() * 0.78;
     sheet.x = (noise() - 0.5) * 0.59;
     sheet.y = 0.19;
@@ -330,6 +338,7 @@ function makeArchivePaper(tray) {
       transform.scale.setScalar(sheet.size * end * landing);
       transform.updateMatrix();
       sheets.setMatrixAt(count, transform.matrix);
+      printPage.setX(count, sheet.page);
       curl.setXY(count, 0.48 * Math.sin(flutter * 0.72), 0.74 * Math.cos(flutter * 0.56 + sheet.roll));
       count++;
 
@@ -345,6 +354,7 @@ function makeArchivePaper(tray) {
     if (count > STACK_SIZE) {
       sheets.instanceMatrix.needsUpdate = true;
       curl.needsUpdate = true;
+      printPage.needsUpdate = true;
     }
     status.flying = count > STACK_SIZE || pressure > 0.14;
     return status;
@@ -411,7 +421,7 @@ export function makeServiceLight(scene) {
     point = new THREE.Vector3(),
     offset = new THREE.Vector3();
   const tray = new THREE.Group();
-  const liner = material(0x66584a, 0.78, 0.16, { map: stock.steel.map });
+  const liner = material(0x66584a, 0.78);
   box(tray, 0, 0, 0, 1.1, 0.065, 0.84, stock.iron);
   box(tray, 0, 0.036, 0, 1.01, 0.016, 0.76, liner, false);
   for (const x of [-0.532, 0.532]) box(tray, x, 0.098, 0, 0.035, 0.19, 0.82, stock.steel);

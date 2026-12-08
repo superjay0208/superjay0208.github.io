@@ -48,8 +48,8 @@ a:hover { text-decoration-thickness: .13em; }
   z-index: 1;
   pointer-events: none;
   background:
-    linear-gradient(0deg, #08090a 0%, #08090a00 15%, #0a0a0a00 78%, #080809ac 100%),
-    radial-gradient(ellipse at 50% 41%, transparent 38%, #06060772 100%);
+    linear-gradient(0deg, #08090ac9 0%, #08090a00 9%, #0a0a0a00 79%, #08080990 100%),
+    radial-gradient(ellipse at 48% 44%, transparent 48%, #06060757 100%);
 }
 .masthead {
   position: absolute;
@@ -129,8 +129,8 @@ a:hover { text-decoration-thickness: .13em; }
   transform: translate(-50%, -95%);
   padding: .29em .55em;
   text-align: center;
-  border-top: 1px solid #988b79;
-  background: #181715ef;
+  border: 1px solid #988b7980;
+  background: #211f1be8;
   font: 700 clamp(.84rem, 1.45vw, 1.04rem)/1.05 var(--display);
   box-shadow: 0 2px 10px #0d0a0980;
 }

@@ -133,6 +133,13 @@ function researchPlate(group) {
   front.rotation.y = .11;
   group.add(front);
   box(front, 0, 0, 0, .99, .76, .09, stock.black);
+  // Rails continue toward the operator so the moving glass stays visibly supported.
+  for (const x of [-.56, .44]) {
+    box(group, x, .087, .19, .082, .083, .98, stock.steel);
+    box(group, x, .15, .36, .038, .082, .68, stock.brass);
+    box(group, x, .235, .02, .055, .37, .067, stock.steel);
+    box(front, x + .087, -.32, .012, .075, .083, .13, stock.steel);
+  }
   interfacePlate(front, map, 0, 0, .048, .91, .69);
   for (const x of [-.465, .465]) for (const y of [-.354, .354]) fastener(front, x, y, .05);
   tube(group, [[-.50,.19,.15],[-.54,.079,.15],[-.46,.034,-.05],[-.24,.05,-.21]], .018, stock.brass, 12);
@@ -185,10 +192,11 @@ function measuringScale(group) {
     0, .49, .161, false);
   const rim = add(group, new THREE.TorusGeometry(.170, .019, 10, 42), stock.brass, 0, .49, .164);
   rim.receiveShadow = false;
-  for (const x of [-.36, .37]) {
+  const beam = group.userData.scaleBeam;
+  for (const x of [-.37, .37]) {
     for (let i = 0; i < (x < 0 ? 3 : 2); i++) {
-      const weight = add(group, new THREE.CylinderGeometry(.103 - i * .016, .12 - i * .016, .039, 26),
-        i % 2 ? stock.black : stock.steel, x, (x < 0 ? .47 : .38) + i * .039, 0);
+      const weight = add(beam, new THREE.CylinderGeometry(.103 - i * .016, .12 - i * .016, .039, 26),
+        i % 2 ? stock.black : stock.steel, x, (x < 0 ? -.204 : -.244) + i * .039, 0);
       weight.rotation.y = .38 * i;
     }
   }

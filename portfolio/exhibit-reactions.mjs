@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { box, material, tube } from './objects.mjs';
-import { generateTeachingImage, retainHaarDetails } from '../research/image-lab.mjs';
+import { FIELD_SIZE, generateTeachingImage, paintField, retainHaarDetails } from '../research/image-lab.mjs';
 import { haar2D, inverseHaar2D } from '../research/math.mjs';
 
 const limit = THREE.MathUtils.clamp;
@@ -137,10 +137,10 @@ function hand(entry, local) {
 }
 
 function imagePlates(entry, local) {
-  const source = generateTeachingImage('fields', 32);
-  const transform = haar2D(source, 32);
-  const levels = [.3, .75, 1.6, 4, 10, 28, 100].map(percent => inverseHaar2D(retainHaarDetails(transform, percent)));
-  const screen = display(local, .881, .664, 192, -.09, .48, .339);
+  const detailLevels = [.3, .75, 1.6, 4, 10, 28, 100];
+  const prepared = [];
+  let transform;
+  const screen = display(local, .68, .68, 256, -.09, .48, .339);
   screen.mesh.rotation.y = .11;
   const layer = entry.work.userData.researchLayer;
   screen.mesh.material.opacity = 0;
@@ -148,23 +148,21 @@ function imagePlates(entry, local) {
   return {
     gesture: axis('x', 47),
     update({ power, progress, x }) {
-      const step = Math.min(levels.length - 1, Math.floor((.24 + .76 * progress + x * .12) * levels.length));
+      const step = Math.min(detailLevels.length - 1, Math.floor((.24 + .76 * progress + x * .12) * detailLevels.length));
       const index = Math.max(0, step);
       screen.mesh.material.opacity = power * .93;
       layer.position.z = .285 + .15 * Math.abs(x) * (1 - progress);
       screen.mesh.position.z = layer.position.z + .055;
       if (index === lastStep || !power) return;
       lastStep = index;
+      transform ??= haar2D(generateTeachingImage('fields'), FIELD_SIZE);
+      prepared[index] ??= inverseHaar2D(retainHaarDetails(transform, detailLevels[index]));
       screen.paint((ctx, size) => {
         ctx.fillStyle = '#152323';
         ctx.fillRect(0, 0, size, size);
-        for (let i = 0; i < levels[index].length; i++) {
-          const t = limit(levels[index][i], 0, 1);
-          ctx.fillStyle = `rgb(${27 + t * 154},${46 + t * 178},${45 + t * 165})`;
-          ctx.fillRect(16 + 5 * (i % 32), 16 + 5 * Math.floor(i / 32), 5, 5);
-        }
-        ctx.strokeStyle = '#91cbc1';
-        ctx.strokeRect(7, 7, size - 14, size - 14);
+        paintField(ctx, prepared[index], 12, 12, size - 24);
+        ctx.strokeStyle = '#a9b39b';
+        ctx.strokeRect(8, 8, size - 16, size - 16);
       });
     }
   };
@@ -253,7 +251,7 @@ function shaders(entry, local) {
         ring.position.y = .17 + (index === 1 ? .24 : 0) + phase * .41 + .035 * Math.sin(index + time * 3);
         const surface = surfaces[index];
         surface.emissiveIntensity = power * strength * .66;
-        surface.roughness = .64 - progress * .23;
+        surface.roughness = [.37, .64, .81][index] - progress * .11;
       }
     }
   };

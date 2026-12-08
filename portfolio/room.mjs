@@ -7,7 +7,7 @@ import { makeServiceLight } from './service-light.mjs';
 import { makeProjectPassage } from './project-passage.mjs';
 import { makeExhibitReaction } from './exhibit-reactions.mjs';
 import { makeRoomParticles } from './room-particles.mjs';
-import { fixtures, makeDust, makeFragments, makeGlows, makeGrain, reflections } from './atmosphere.mjs';
+import { fixtures, makeDust, makeFragments, makeGlows, makeGrain, reflections, surfaceMap } from './atmosphere.mjs';
 
 const clamp = THREE.MathUtils.clamp;
 const UP = new THREE.Vector3(0, 1, 0);
@@ -15,7 +15,7 @@ const DOWN = new THREE.Vector3(0, -1, 0);
 const LENS = new THREE.Vector3(0, .045, -.475);
 const SETUPS = {
   wide: {
-    eye: [.85, 3.12, 10.7], look: [0, 1.83, -.90], fov: 42,
+    eye: [1.37, 3.06, 10.7], look: [.08, 1.77, -.90], fov: 42,
     title: [0, 3.35, -4.15], textScale: 2.10,
     base: [-.75, 1.03, 5.55], projectorScale: 1.84, travel: 1.64,
     bench: [-.80, .59, 5.60, 4.84, 2.09],
@@ -26,7 +26,7 @@ const SETUPS = {
     ]
   },
   tall: {
-    eye: [.12, 3.94, 12.42], look: [0, 1.67, -1.1], fov: 44,
+    eye: [.34, 3.78, 12.58], look: [.07, 1.68, -1.1], fov: 43,
     title: [0, 4.29, -4.14], textScale: 1.21,
     base: [-.40, 1.03, 6.12], projectorScale: 2.15, travel: .96,
     bench: [-.08, .565, 6.13, 3.83, 1.92],
@@ -42,19 +42,33 @@ function structure() {
   const room = new THREE.Group();
   const dark = material(0x232528);
   const concreteMap = makeGrain('concrete');
-  const walls = material(0x939392, .96, .04, { map: concreteMap, bumpMap: concreteMap, bumpScale: .048, envMapIntensity: .27 });
+  const walls = material(0x92948c, .88, 0, {
+    map: concreteMap, bumpMap: surfaceMap('wall'), bumpScale: .017, envMapIntensity: .23
+  });
   const floorMap = makeGrain('floor');
-  const floor = material(0x696966, .47, .20, { map: floorMap, roughnessMap: floorMap, envMapIntensity: .52 });
+  const floor = material(0x6e7168, .83, 0, {
+    map: floorMap, roughnessMap: surfaceMap('floor'), envMapIntensity: .37
+  });
   const casing = material(0x393e40, .69, .36);
   const redLight = material(0x8a1a0c, .45, 0, { emissive: 0xf02512, emissiveIntensity: 2.4 });
   const whiteLight = material(0x6e7a7d, .43, 0, { emissive: 0xa0b5bd, emissiveIntensity: 1.4 });
   box(room, 0, 3.08, -4.85, 27, 6.55, .35, dark);
   for (let row = 0; row < 3; row++) for (let col = -6; col <= 6; col++) {
-    box(room, col * 2.16, .99 + row * 2.02, -4.63, 2.135, 1.998, .24, walls, false);
+    const face = box(room, col * 2.16, .99 + row * 2.02, -4.63, 2.135, 1.998, .24, walls, false);
+    const uv = face.geometry.attributes.uv;
+    for (let i = 0; i < uv.count; i++) {
+      uv.setXY(i, (uv.getX(i) + col) * .54, (uv.getY(i) + row) * .50);
+    }
+    for (const dx of [-.83, .83]) {
+      const tie = box(room, face.position.x + dx, face.position.y + .74, -4.503, .035, .026, .011, dark, false);
+      tie.rotation.z = .22;
+    }
   }
   box(room, 0, 0, 2, 26, .2, 25, dark, false);
   for (let x = -4; x <= 4; x++) for (let z = -1; z <= 4; z++) {
-    box(room, x * 2.65, .07, z * 2.65 - .95, 2.626, .075, 2.626, floor, false);
+    const slab = box(room, x * 2.65, .07, z * 2.65 - .95, 2.626, .075, 2.626, floor, false);
+    const uv = slab.geometry.attributes.uv;
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, (uv.getX(i) + x) * .71, (uv.getY(i) - z) * .71);
   }
   for (const x of [-7.56, 7.56]) {
     for (const z of [-4.03, -.9, 2.24, 5.37]) {
@@ -90,9 +104,10 @@ function structure() {
 function makeBench(layout) {
   const [x, y, z, width, depth] = layout.bench;
   const bench = new THREE.Group();
-  const laminate = material(0x484743, .65, .32, { map: stock.steel.map, roughnessMap: stock.steel.roughnessMap });
+  const laminate = material(0x56554d, .62, 0, { envMapIntensity: .34 });
+  const cutEdge = material(0x5f5548, .84);
   box(bench, x, y + .042, z, width, .105, depth, laminate);
-  box(bench, x, y - .03, z, width - .03, .062, depth - .038, stock.steel);
+  box(bench, x, y - .03, z, width - .03, .062, depth - .038, cutEdge);
   for (const side of [-1, 1]) for (const end of [-1, 1]) {
     box(bench, x + side * (width / 2 - .22), y / 2, z + end * (depth / 2 - .19), .104, y, .11, stock.black);
   }
@@ -180,15 +195,11 @@ export function mountRoom({ room, canvas, grip, reveal, links }) {
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x131514);
   scene.fog = new THREE.FogExp2(0x242a30, .037);
-  const brushed = makeGrain('metal');
-  for (const [name, surface] of Object.entries(stock)) {
-    if (name === 'glass') continue;
-    surface.map = brushed;
-    surface.roughnessMap = brushed;
-    surface.bumpMap = brushed;
-    surface.bumpScale = name === 'ivory' ? .012 : .024;
-    surface.envMapIntensity = name === 'steel' || name === 'brass' ? .87 : .48;
-  }
+  const brushed = surfaceMap('steel');
+  stock.steel.bumpMap = brushed;
+  stock.steel.bumpScale = .008;
+  stock.steel.envMapIntensity = .82;
+  stock.brass.envMapIntensity = .77;
   scene.environment = reflections(renderer).texture;
   scene.environmentIntensity = .48;
   const camera = new THREE.PerspectiveCamera(42, 1, .14, 34);
@@ -213,28 +224,27 @@ export function mountRoom({ room, canvas, grip, reveal, links }) {
   strip.shadow.normalBias = .027;
   strip.shadow.radius = 2.75;
   scene.add(strip);
-  const kick = new THREE.PointLight(0xff2417, 50, 10.6, 2);
+  const kick = new THREE.PointLight(0xf33923, 27, 8.4, 2);
   kick.position.set(5.65, 3.20, -3.5);
   scene.add(kick);
   const blueSpill = new THREE.PointLight(0xbdcfce, 26, 8.7, 2);
   blueSpill.position.set(-4.35, 4.05, -3.06);
   scene.add(blueSpill);
-  const bounce = new THREE.PointLight(0xf26638, 11, 8, 2);
+  const bounce = new THREE.PointLight(0xc84925, 5.5, 6, 2);
   bounce.position.set(6.32, .52, -2.30);
   scene.add(bounce);
   const frontBounce = new THREE.PointLight(0xd7e5df, 42, 9, 2);
-  frontBounce.position.set(-3.4, 3.63, 7.1);
+  frontBounce.position.set(-1.9, 4.30, 7.5);
   scene.add(frontBounce);
 
   const projector = createProjectorModel();
   const projectorMaterials = new Set();
   projector.traverse(item => {
-    if (!item.isMesh || item.material.map || item.material.emissiveIntensity > 1) return;
+    if (!item.isMesh || item.material.map || item.material.metalness < .70 || item.material.emissiveIntensity > 1) return;
     if (projectorMaterials.has(item.material)) return;
     projectorMaterials.add(item.material);
-    item.material.map = brushed;
     item.material.bumpMap = brushed;
-    item.material.bumpScale = .015;
+    item.material.bumpScale = .004;
   });
   batch(projector);
   scene.add(projector);
@@ -281,8 +291,22 @@ export function mountRoom({ room, canvas, grip, reveal, links }) {
   const source = new THREE.Vector3();
   const direction = new THREE.Vector3();
   const toObject = new THREE.Vector3();
-  const projectorBounds = new THREE.Box3();
-  const projectorLocalBounds = new THREE.Box3().setFromObject(projector).expandByScalar(.085);
+  const pickupVolumes = [
+    new THREE.Box3(new THREE.Vector3(-.345, -.222, -.253), new THREE.Vector3(.345, .178, .255)),
+    new THREE.Box3(new THREE.Vector3(-.208, .165, -.231), new THREE.Vector3(.208, .272, .160)),
+    new THREE.Box3(new THREE.Vector3(-.266, .166, .142), new THREE.Vector3(.266, .383, .220)),
+    new THREE.Box3(new THREE.Vector3(-.117, -.08, -.459), new THREE.Vector3(.117, .130, -.243))
+  ];
+  const pickupCorners = pickupVolumes.flatMap(({min, max}) => {
+    const corners = [];
+    for (const x of [min.x, max.x]) for (const y of [min.y, max.y]) for (const z of [min.z, max.z]) {
+      corners.push(new THREE.Vector3(x, y, z));
+    }
+    return corners;
+  });
+  const pickupProjection = pickupCorners.map(() => new THREE.Vector3());
+  const pickupInverse = new THREE.Matrix4();
+  const pickupRay = new THREE.Ray();
   const projectorHits = [];
   const matrix = new THREE.Matrix4();
   const screen = new THREE.Vector3();
@@ -309,7 +333,7 @@ export function mountRoom({ room, canvas, grip, reveal, links }) {
   let previousPreference;
   try { previousPreference = localStorage.getItem('zw-motion'); } catch { /* Settings storage is optional. */ }
 
-  let layout, bench, grab, pendingClick, selected, frame = 0, lastTime = 0;
+  let layout, bench, supportRail, grab, pendingClick, selected, frame = 0, lastTime = 0;
   let visible = true;
   let steered = false;
   let available = true;
@@ -405,6 +429,14 @@ export function mountRoom({ room, canvas, grip, reveal, links }) {
       blueSpill.position.set(narrow ? -2.78 : -4.35, narrow ? 4.59 : 4.05, -2.75);
       bench = makeBench(next);
       scene.add(bench);
+      if (supportRail) {
+        supportRail.removeFromParent();
+        supportRail.geometry.dispose();
+      }
+      const [, left, shelfHeight] = next.exhibits[0];
+      const [, right] = next.exhibits[3];
+      supportRail = box(scene, (left + right) * .5, shelfHeight - .62, -4.43,
+        right - left + 1.22, .16, .14, stock.steel);
       title.position.set(...next.title);
       title.scale.setScalar(next.textScale);
       for (const [id, x, y, z] of next.exhibits) {
@@ -416,7 +448,7 @@ export function mountRoom({ room, canvas, grip, reveal, links }) {
       }
       projectorBase.set(...next.base);
       projector.scale.setScalar(next.projectorScale);
-      initialAim.set(-.62, next.title[1] + .63, -4.30);
+      initialAim.set(-.99, next.title[1] + .44, -4.30);
       position.copy(projectorBase);
       goalPosition.copy(position);
       liftedAim.copy(initialAim);
@@ -550,10 +582,10 @@ export function mountRoom({ room, canvas, grip, reveal, links }) {
     architecture.userData.fluorescent.emissiveIntensity = 1.4 - power * 1.32;
     ambient.intensity = .82 - .25 * power;
     strip.intensity = 1.36 - 1.05 * power;
-    kick.intensity = 50 + 82 * power;
-    blueSpill.intensity = 26 - 21 * power;
-    frontBounce.intensity = 42 - 17 * power;
-    bounce.intensity = 10 + 13 * power;
+    kick.intensity = 27 + 61 * power;
+    blueSpill.intensity = 26 - 16 * power;
+    frontBounce.intensity = 33 - 10 * power;
+    bounce.intensity = 5.5 + 7.5 * power;
     driftFragments(particleTime, source, direction);
     renderer.render(scene, camera);
 
@@ -610,6 +642,7 @@ export function mountRoom({ room, canvas, grip, reveal, links }) {
         orient.set(THREE.MathUtils.lerp(orient.x, pitch, pivot), THREE.MathUtils.lerp(orient.y, yaw, pivot), 0);
         spot.shadow.needsUpdate = true;
       }
+      if (entry.id === 'counts' && Math.abs(gap) > .004) spot.shadow.needsUpdate = true;
       if (entry.activation !== target || Math.abs(gap) > .004 || error > .003) animating = true;
     }
     return animating;
@@ -635,8 +668,37 @@ export function mountRoom({ room, canvas, grip, reveal, links }) {
   }
 
   function updateGrip() {
-    projectorBounds.setFromObject(projector).expandByScalar(.13);
-    placeGrip(grip, projectorLocalBounds, projector.matrixWorld);
+    pickupInverse.copy(projector.matrixWorld).invert();
+    const points = pickupProjection;
+    for (let i = 0; i < pickupCorners.length; i++) {
+      points[i].copy(pickupCorners[i]).applyMatrix4(projector.matrixWorld).project(camera);
+    }
+    points.sort((a, b) => a.x - b.x || a.y - b.y);
+
+    // The convex outline leaves the floor beside the slanted cabinet available to native touch scrolling.
+    const edge = points => {
+      const hull = [];
+      for (const c of points) {
+        while (hull.length >= 2) {
+          const a = hull[hull.length - 2], b = hull[hull.length - 1];
+          if ((b.x - a.x) * (c.y - a.y) > (c.x - a.x) * (b.y - a.y)) break;
+          hull.pop();
+        }
+        hull.push(c);
+      }
+      hull.pop();
+      return hull;
+    };
+    const polygon = edge(points).concat(edge(points.reverse()));
+    const left = points[points.length - 1].x, right = points[0].x;
+    const top = Math.max(...polygon.map(point => point.y)), bottom = Math.min(...polygon.map(point => point.y));
+    grip.style.left = `${(left + 1) * 50}%`;
+    grip.style.top = `${(1 - top) * 50}%`;
+    grip.style.width = `${(right - left) * 50}%`;
+    grip.style.height = `${(top - bottom) * 50}%`;
+    grip.style.clipPath = `polygon(${polygon.map(point =>
+      `${(point.x - left) / (right - left) * 100}% ${(top - point.y) / (top - bottom) * 100}%`).join(',')})`;
+    grip.hidden = false;
   }
 
   function select(entry) {
@@ -693,7 +755,8 @@ export function mountRoom({ room, canvas, grip, reveal, links }) {
   }
 
   function overProjector() {
-    return raycaster.ray.intersectsBox(projectorBounds);
+    pickupRay.copy(raycaster.ray).applyMatrix4(pickupInverse);
+    return pickupVolumes.some(volume => pickupRay.intersectsBox(volume));
   }
 
   function pointAim() {
@@ -725,15 +788,20 @@ export function mountRoom({ room, canvas, grip, reveal, links }) {
   function placeBracket(entry, x, y, z) {
     if (!entry.bracket && z < -2) {
       entry.bracket = new THREE.Group();
-      const arm = box(entry.bracket, 0, 0, -.28, .75, .16, 1.77, stock.black);
-      arm.castShadow = false;
-      box(entry.bracket, 0, -.14, -.98, .87, .41, .23, stock.steel).castShadow = false;
+      box(entry.bracket, 0, -.12, -.27, .83, .13, 1.81, stock.steel);
+      box(entry.bracket, 0, -.18, -1.06, .96, .63, .13, stock.iron);
+      for (const side of [-1, 1]) {
+        tube(entry.bracket, [[side * .32, -.41, -1.06], [side * .32, -.31, -.44], [side * .32, -.16, .44]], .053, stock.steel, 6);
+        box(entry.bracket, side * .35, -.38, -.98, .10, .08, .057, stock.brass);
+      }
       batch(entry.bracket);
       scene.add(entry.bracket);
     }
     if (entry.bracket) {
-      entry.bracket.position.set(x, y - .48, z - (z < -3.3 ? .05 : .14));
-      entry.bracket.scale.z = z < -3.3 ? .64 : 1.08;
+      // The long edge meets the wall rail in both room layouts.
+      const scale = (-4.39 - z) / -1.22;
+      entry.bracket.position.set(x, y - .43, z - .16 * scale);
+      entry.bracket.scale.z = scale;
     }
   }
 
@@ -773,6 +841,7 @@ export function mountRoom({ room, canvas, grip, reveal, links }) {
       resetCamera(layout);
       lightDirty = true;
       destination.click();
+      document.getElementById('vision-heading').focus({ preventScroll: true });
       passage.unveil();
       schedule();
       return;
@@ -781,7 +850,7 @@ export function mountRoom({ room, canvas, grip, reveal, links }) {
     if (!immediate && ['optics', 'research', 'counts', 'rendering'].includes(entry.id)) {
       try {
         const url = new URL(destination.href);
-        sessionStorage.setItem('archive-project-entry', JSON.stringify({ path: url.pathname, time: Date.now() }));
+        sessionStorage.setItem('archive-project-entry', JSON.stringify({ path: url.pathname, time: Date.now(), exhibit: entry.id }));
       } catch {
         // The destination still opens when browser storage is unavailable.
       }
@@ -815,7 +884,7 @@ export function mountRoom({ room, canvas, grip, reveal, links }) {
       if (!front || (hardware && hardware.distance < front.distance)) return;
     }
     const onExhibit = reveal.contains(event.target) || overSelected();
-    const nearProjector = event.target === grip || overProjector();
+    const nearProjector = event.target === grip || (event.pointerType !== 'touch' && overProjector());
     // Projected rectangles can overlap. Only the visible chassis wins the overlap.
     projectorHits.length = 0;
     const onProjector = nearProjector &&

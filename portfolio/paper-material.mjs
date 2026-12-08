@@ -22,7 +22,7 @@ function curlPaper(vertexShader) {
     );
 }
 
-export function makePaperMaterials(texture, variants) {
+export function makePaperMaterials(texture) {
   const surface = material(0xece1cc, 0.77, 0, {
     map: texture,
     side: THREE.DoubleSide,
@@ -60,10 +60,11 @@ export function makePaperMaterials(texture, variants) {
 
   surface.onBeforeCompile = (shader) => {
     shader.vertexShader = curlPaper(shader.vertexShader)
+      .replace('#include <common>', '#include <common>\nattribute float paperPage;')
       .replace(
         '#include <uv_vertex>',
         `#include <uv_vertex>
-        int page = gl_InstanceID % ${variants};
+        int page = int(paperPage);
         vec2 cell = vec2(float(page % 3), float(2 - page / 3));
         vMapUv = (vMapUv + cell) / 3.;
         vEmissiveMapUv = (vEmissiveMapUv + cell) / 3.;`,

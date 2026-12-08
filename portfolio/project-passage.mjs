@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { generateTeachingImage, retainHaarDetails } from '../research/image-lab.mjs';
+import { FIELD_SIZE, generateTeachingImage, paintField, retainHaarDetails } from '../research/image-lab.mjs';
 import { haar2D, inverseHaar2D } from '../research/math.mjs';
 
 const config = {
@@ -88,28 +88,32 @@ function motion(ctx, p, span) {
 }
 
 let field;
-function research(ctx, p, span) {
+function research(ctx, p, span, _side, _direction, width, height) {
   if (!field) {
-    const original = generateTeachingImage('fields', 16);
-    const transform = haar2D(original, 16);
-    field = [1, 4, 12, 36, 100].map(k => inverseHaar2D(retainHaarDetails(transform, k)));
+    const original = generateTeachingImage('fields');
+    const transform = haar2D(original, FIELD_SIZE);
+    field = [4, 12, 36, 100].map(percent => {
+      const raster = document.createElement('canvas');
+      raster.width = raster.height = 384;
+      paintField(raster.getContext('2d'), inverseHaar2D(retainHaarDetails(transform, percent)), 0, 0, raster.width);
+      return raster;
+    });
   }
-  const defined = smooth(p, .13, .82);
+  const defined = smooth(p, .13, .78);
   const stage = defined * (field.length - 1);
   const low = Math.floor(stage), high = Math.ceil(stage);
-  const size = span * (.10 + defined * 1.64);
-  const cell = size / 16;
+  const closing = smooth(p, .73, 1);
+  const inspectionSize = Math.min(width, height) * .7;
+  const destinationSize = Math.min(height * .377, width * .48);
+  const size = mix(mix(span * .08, inspectionSize, defined), destinationSize, closing);
   ctx.rotate(-.10 * (1 - defined));
-  for (let i = 0; i < 256; i++) {
-    const amplitude = THREE.MathUtils.clamp(mix(field[low][i], field[high][i], stage - low), 0, 1);
-    ctx.fillStyle = `rgb(${22 + amplitude * 103},${31 + amplitude * 139},${29 + amplitude * 126})`;
-    const gap = cell * .18 * (1 - defined);
-    const offset = gap * Math.sin(i * 11);
-    ctx.fillRect((i % 16 - 8) * cell + offset, (Math.floor(i / 16) - 8) * cell, cell - gap + .2, cell - gap + .2);
+  ctx.fillStyle = '#283c31';
+  ctx.fillRect(-size * .5, -size * .5, size, size);
+  ctx.drawImage(field[low], -size * .5, -size * .5, size, size);
+  if (high !== low) {
+    ctx.globalAlpha *= stage - low;
+    ctx.drawImage(field[high], -size * .5, -size * .5, size, size);
   }
-  ctx.strokeStyle = '#9bb7a3';
-  ctx.lineWidth = 1.4;
-  ctx.strokeRect(-size * .5, -size * .5, size, size);
 }
 
 function crux(ctx, p, span) {
@@ -280,9 +284,18 @@ export function makeProjectPassage(room, camera) {
       ctx.fillStyle = edge;
       ctx.fillRect(0,0,width,height);
 
+      const isResearch = passage.entry.id === 'research';
+      const closing = smooth(p, .74, .99);
+      if (isResearch) {
+        ctx.globalAlpha = closing;
+        ctx.fillStyle = '#1e352b';
+        ctx.fillRect(0, 0, width, height);
+      }
       ctx.save();
-      ctx.translate(x,y);
-      ctx.globalAlpha = smooth(p, .24, .64) * (1 - .31 * smooth(p, .79, 1));
+      const portrait = width <= 800;
+      ctx.translate(isResearch ? mix(x, width * (portrait ? .5 : .717), closing) : x,
+        isResearch ? mix(y, height * (portrait ? .80 : .45), closing) : y);
+      ctx.globalAlpha = smooth(p, .24, .64) * (isResearch ? 1 : 1 - .31 * smooth(p, .79, 1));
       let direction = -1.18;
       const spectrumEnd = passage.entry.reaction.spectrumEnd;
       if (spectrumEnd) {
@@ -291,9 +304,9 @@ export function makeProjectPassage(room, camera) {
         const dy = (projected.y - eye.y) * bounds.height;
         if (Math.hypot(dx,dy) > 1) direction = Math.atan2(dy,dx);
       }
-      effects[passage.entry.id](ctx,p,span,passage.entry.side ?? 1,direction);
+      effects[passage.entry.id](ctx,p,span,passage.entry.side ?? 1,direction,width,height);
       ctx.restore();
-      ctx.globalAlpha = smooth(p,.78,.985);
+      ctx.globalAlpha = isResearch ? 0 : smooth(p,.78,.985);
       ctx.fillStyle = DARK;
       ctx.fillRect(0,0,width,height);
       ctx.globalAlpha = 1;

@@ -10,7 +10,7 @@ export function randomSequence(seed) {
 
 export function makeGrain(kind) {
   const canvas = document.createElement('canvas');
-  const dim = canvas.height = canvas.width = 384;
+  const dim = canvas.height = canvas.width = 512;
   const ctx = canvas.getContext('2d');
   const noise = randomSequence(kind === 'metal' ? 1728 : 38091);
   const image = ctx.createImageData(dim, dim);
@@ -18,7 +18,7 @@ export function makeGrain(kind) {
     const w = noise(), angle = x * .023 + y * .009;
     const value = kind === 'metal'
       ? 177 + 14 * Math.sin(y * 1.7) + 18 * (w - .5) + 9 * Math.sin(angle)
-      : 183 + (w - .5) * 39 - (w < .018 ? 53 : 0) + 22 * Math.sin(x * .017) * Math.sin(y * .022 + x * .009);
+      : 194 + (w - .5) * 12 - (w < .014 ? 26 : 0) + 9 * Math.sin(x * .017) * Math.sin(y * .022 + x * .009);
     const pixel = (x + y * dim) * 4;
     image.data[pixel] = value;
     image.data[pixel + 1] = value - 1;
@@ -29,14 +29,14 @@ export function makeGrain(kind) {
   if (kind !== 'metal') {
     if (kind === 'concrete') {
       // Fine plank impressions remain in the cast face after the form is stripped.
-      for (let board = 0; board < 6; board++) {
-        const base = board * dim / 6;
+      for (let board = 0; board < 8; board++) {
+        const base = board * dim / 8;
         ctx.fillStyle = board % 2 ? 'rgba(60,52,42,.027)' : 'rgba(242,236,221,.035)';
-        ctx.fillRect(base, 0, dim / 6, dim);
+        ctx.fillRect(base, 0, dim / 8, dim);
         ctx.fillStyle = 'rgba(61,56,48,.18)';
         ctx.fillRect(base, 0, 1, dim);
         for (let fibre = 0; fibre < 28; fibre++) {
-          const x = base + 2 + noise() * 60, y = noise() * dim;
+          const x = base + 2 + noise() * 57, y = noise() * dim;
           const length = 9 + noise() ** 2 * 145;
           ctx.strokeStyle = fibre % 3 ? 'rgba(44,39,35,.055)' : 'rgba(239,233,219,.11)';
           ctx.beginPath(); ctx.moveTo(x, y);
@@ -45,12 +45,12 @@ export function makeGrain(kind) {
         }
       }
     }
-    for (let i = 0; i < 18; i++) {
+    for (let i = 0; i < (kind === 'concrete' ? 8 : 18); i++) {
       const x = noise() * dim;
       const y = noise() * dim;
       const size = 12 + noise() * 70;
       const stain = ctx.createRadialGradient(x, y, 1, x, y, size);
-      stain.addColorStop(0, 'rgba(36,31,22,.25)');
+      stain.addColorStop(0, kind === 'concrete' ? 'rgba(55,57,48,.15)' : 'rgba(50,45,37,.18)');
       stain.addColorStop(1, 'rgba(36,31,22,0)');
       ctx.save();
       ctx.translate(x, y);
@@ -59,14 +59,6 @@ export function makeGrain(kind) {
       ctx.fillStyle = stain;
       ctx.fillRect(x - size, y - size, size * 2, size * 2);
       ctx.restore();
-    }
-    if (kind === 'concrete') for (const x of [18, dim - 18]) for (const y of [28, dim - 28]) {
-      ctx.fillStyle = '#545350';
-      ctx.beginPath();
-      ctx.arc(x, y, 4.4, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#88847b';
-      ctx.fillRect(x - 2, y + 2, 4, 1);
     }
   } else {
     for (let i = 0; i < 85; i++) {
@@ -77,7 +69,37 @@ export function makeGrain(kind) {
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = 4;
-  if (kind === 'metal') texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  return texture;
+}
+
+// Independent surface data. Color stains belong in the albedo, not in the height map.
+export function surfaceMap(kind) {
+  const dim = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = dim;
+  const ctx = canvas.getContext('2d');
+  const data = ctx.createImageData(dim, dim);
+  const noise = randomSequence(21327);
+  const brushed = kind === 'steel';
+  for (let y = 0; y < dim; y++) {
+    for (let x = 0; x < dim; x++) {
+      const speck = noise();
+      const ripple = Math.sin(y / dim * Math.PI * 84);
+      const patch = Math.sin(x / dim * Math.PI * 4) * Math.sin(y / dim * Math.PI * 6);
+      let value = 133;
+      if (kind === 'wall') value += 13 * patch - (speck < .025 ? 55 : 0) - (x % 32 === 0 ? 16 : 0);
+      if (brushed) value += 17 * ripple + 6 * (speck - .5);
+      if (kind === 'floor') value = 204 + 33 * patch + 12 * (speck - .5);
+      const i = (y * dim + x) * 4;
+      data.data[i] = data.data[i + 1] = data.data[i + 2] = value;
+      data.data[i + 3] = 255;
+    }
+  }
+  ctx.putImageData(data, 0, 0);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.anisotropy = 4;
   return texture;
 }
 
@@ -92,8 +114,8 @@ export function reflections(renderer) {
     stage.add(shape);
   };
   source([-6, 5, 1], 3, 6, 0x9eb4d0, 3.4);
-  source([3.9, 2.1, -4], 1.6, 5.5, 0xff3018, 2.2);
-  source([1.6, 6.8, 2.2], 6.2, .6, 0xe0e9ef, 5.1);
+  source([5.4, 2.1, -4], .65, 3.8, 0xa42412, .85);
+  source([-3.5, 6.5, 3.3], 5.8, .52, 0xe0e9df, 4.4);
   source([2, 2.5, 8], 4, 2, 0xb0c0cd, 1.12);
   const probe = new THREE.PMREMGenerator(renderer);
   const target = probe.fromScene(stage, .06, .1, 20, { size: 128 });

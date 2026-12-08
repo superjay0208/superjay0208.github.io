@@ -14,10 +14,12 @@
       matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   const root = document.documentElement;
   const style = document.createElement('style');
+  const fieldEntry = handoff.exhibit === 'research';
+  const veil = fieldEntry ? 'radial-gradient(ellipse at 72% 45%, transparent 14%, #1e352b 40%)' : '#08090b';
   style.textContent = `
     html.archive-arriving::after {
       content: ""; position: fixed; inset: 0; z-index: 2147483647;
-      background: #08090b; pointer-events: none;
+      background: ${veil}; pointer-events: none;
       animation: archive-enter 440ms cubic-bezier(.25,.7,.3,1) both;
     }
     @keyframes archive-enter {

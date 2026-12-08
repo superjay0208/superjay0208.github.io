@@ -1,5 +1,6 @@
 // Original Slide Projector chassis from src/scene/room.ts.
 import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 
 type ProjectorParts = {
   carouselTray: THREE.Group;
@@ -46,9 +47,10 @@ export function createProjectorModel() {
   const root = new THREE.Group();
   root.name = 'Slide projector 01';
   const housing = new THREE.MeshStandardMaterial({
-    color: '#626b51',
-    roughness: 0.65,
-    metalness: 0.46,
+    color: '#6e7461',
+    roughness: 0.47,
+    metalness: 0,
+    envMapIntensity: 0.77,
   });
   const dark = new THREE.MeshStandardMaterial({
     color: '#151c17',
@@ -107,10 +109,22 @@ export function createProjectorModel() {
     return mesh;
   };
 
-  // Main olive-gray die-cast chassis & brushed top deck
-  box([0.66, 0.31, 0.48], [0, 0, 0]);
-  box([0.67, 0.035, 0.49], [0, 0.145, 0], metal);
-  box([0.52, 0.025, 0.39], [0, -0.18, 0], dark);
+  function castShell(w: number, h: number, d: number, y: number, r: number, surface: THREE.Material) {
+    const shell = new THREE.Mesh(new RoundedBoxGeometry(w, h, d, 1, r), surface);
+    shell.position.y = y;
+    shell.castShadow = shell.receiveShadow = true;
+    shell.layers.enable(1);
+    root.add(shell);
+  }
+
+  castShell(0.66, 0.253, 0.48, -0.026, 0.016, housing);
+  castShell(0.648, 0.016, 0.468, 0.102, 0.006, dark);
+  castShell(0.676, 0.057, 0.494, 0.139, 0.014, housing);
+  box([0.52, 0.025, 0.39], [0, -0.166, 0], dark);
+  const bearing = new THREE.Mesh(new THREE.CylinderGeometry(0.121, 0.132, 0.026, 32), metal);
+  bearing.position.set(0, 0.173, -0.035);
+  bearing.castShadow = bearing.receiveShadow = true;
+  root.add(bearing);
 
   // Rubber feet + threaded brass leveling collars
   for (const x of [-0.24, 0.24]) {
@@ -195,7 +209,7 @@ export function createProjectorModel() {
 
   // Rotary 24-slot 35mm Slide Carousel Tray on top deck
   const carouselTray = new THREE.Group();
-  carouselTray.position.set(0, 0.192, -0.035);
+  carouselTray.position.set(0, 0.22, -0.035);
   root.add(carouselTray);
 
   const trayDrum = new THREE.Mesh(new THREE.CylinderGeometry(0.184, 0.188, 0.054, 36), dark);
@@ -243,10 +257,26 @@ export function createProjectorModel() {
   trayLabel.position.y = 0.04;
   carouselTray.add(trayLabel);
 
-  // Arched rear-set steel carry handle (clears carousel tray cleanly, aligns with handle collider)
-  box([0.04, 0.17, 0.04], [-0.23, 0.235, 0.155], dark);
-  box([0.04, 0.17, 0.04], [0.23, 0.235, 0.155], dark);
-  box([0.5, 0.036, 0.04], [0, 0.315, 0.155], dark);
+  // A bent steel bail with a rubber sleeve and two bare pivots.
+  const handlePath = new THREE.CatmullRomCurve3([
+    [-.244, .174, .168], [-.238, .285, .179], [-.19, .345, .187],
+    [0, .356, .19], [.19, .345, .187], [.238, .285, .179], [.244, .174, .168]
+  ].map(([x, y, z]) => new THREE.Vector3(x, y, z)));
+  const handle = new THREE.Mesh(new THREE.TubeGeometry(handlePath, 24, .015, 8), metal);
+  handle.castShadow = handle.receiveShadow = true;
+  root.add(handle);
+  const rubber = new THREE.MeshStandardMaterial({ color: 0x393b33, roughness: .78 });
+  const sleevePath = new THREE.CatmullRomCurve3([.26, .36, .50, .64, .74].map(t => handlePath.getPointAt(t)));
+  const sleeve = new THREE.Mesh(new THREE.TubeGeometry(sleevePath, 16, .023, 10), rubber);
+  sleeve.castShadow = sleeve.receiveShadow = true;
+  root.add(sleeve);
+  for (const x of [-.244, .244]) {
+    const pivot = new THREE.Mesh(new THREE.CylinderGeometry(.036, .034, .024, 16), dark);
+    pivot.position.set(x, .175, .168);
+    pivot.castShadow = pivot.receiveShadow = true;
+    root.add(pivot);
+    box([.033, .005, .006], [x, .190, .168], metal);
+  }
 
   // Rear instrument plate, serial badge, power rocker switch, status LED, IEC inlet
   const badgeTex = registerOwnedTexture(root, labelTexture('LUMEN / 01', 'OPTICAL INSTRUMENTS'));
