@@ -12,8 +12,8 @@ function lightSurface(color) {
   });
 }
 
-function litTube(parent, points, color, width = .011) {
-  const mesh = tube(parent, points, width, lightSurface(color), 17);
+function litTube(parent, points, color, width = .011, segments = 17) {
+  const mesh = tube(parent, points, width, lightSurface(color), segments);
   mesh.castShadow = false;
   mesh.receiveShadow = false;
   return mesh;
@@ -105,7 +105,7 @@ function prism(entry, local, room) {
         shaft.scale.set(1, beamDirection.length(), 1);
         shaft.position.copy(at).lerp(end, .5);
         shaft.quaternion.setFromUnitVectors(up, beamDirection.normalize());
-        shaft.material.opacity = power * (.44 + progress * .19);
+        shaft.material.opacity = power * (.29 + progress * .21);
       }
     }
   };
@@ -127,11 +127,11 @@ function hand(entry, local) {
       const travel = (time * 2.2 + .35 + x + progress * 2) % 4;
       for (const [i, ring] of rings.entries()) {
         const intensity = limit(1 - Math.abs(i - travel), 0, 1);
-        ring.material.opacity = power * (.23 + intensity * .72);
+        ring.material.opacity = power * (.16 + intensity * .56);
         ring.scale.setScalar(1 + intensity * .19);
       }
       for (const [index, pivot] of pivots.entries()) pivot.rotation.x = -(progress * .96 + power * .24) * (.6 + index * .09);
-      trace.material.opacity = power * (.31 + progress * .45);
+      trace.material.opacity = power * (.19 + progress * .47);
     }
   };
 }
@@ -140,7 +140,7 @@ function imagePlates(entry, local) {
   const detailLevels = [.3, .75, 1.6, 4, 10, 28, 100];
   const prepared = [];
   let transform;
-  const screen = display(local, .68, .68, 256, -.09, .48, .339);
+  const screen = display(local, .68, .68, 256, -.081, .48, .339);
   screen.mesh.rotation.y = .11;
   const layer = entry.work.userData.researchLayer;
   screen.mesh.material.opacity = 0;
@@ -151,8 +151,8 @@ function imagePlates(entry, local) {
       const step = Math.min(detailLevels.length - 1, Math.floor((.24 + .76 * progress + x * .12) * detailLevels.length));
       const index = Math.max(0, step);
       screen.mesh.material.opacity = power * .93;
-      layer.position.z = .285 + .15 * Math.abs(x) * (1 - progress);
-      screen.mesh.position.z = layer.position.z + .055;
+      layer.position.z = .285 + .15 * Math.min(1, Math.abs(x)) * (1 - progress);
+      screen.mesh.position.z = layer.position.z + .057;
       if (index === lastStep || !power) return;
       lastStep = index;
       transform ??= haar2D(generateTeachingImage('fields'), FIELD_SIZE);
@@ -169,13 +169,13 @@ function imagePlates(entry, local) {
 }
 
 function climbing(entry, local) {
-  const knots = [[-.34,.09,.29],[-.12,.30,.34],[.25,.49,.33],[-.05,.72,.23],[.22,.92,.27],[-.21,1.08,.35]];
-  const route = litTube(local, knots, 0xefb160, .012);
+  const knots = entry.work.userData.route;
+  const route = litTube(local, knots, 0xefb160, .011, 44);
   const line = new THREE.CatmullRomCurve3(knots.map(point => new THREE.Vector3(...point)));
   const bead = new THREE.Mesh(new THREE.SphereGeometry(.033, 12, 7), lightSurface(0xfff4b2));
   local.add(bead);
   const pin = new THREE.Mesh(new THREE.TorusGeometry(.093, .012, 7, 18), lightSurface(0xffb965));
-  pin.position.set(-.21, 1.08, .36);
+  pin.position.set(...knots[knots.length-1]);
   local.add(pin);
   return {
     gesture: axis('up', 55),
@@ -183,7 +183,7 @@ function climbing(entry, local) {
       const travel = limit(.10 + progress * .88 + Math.max(0, y) * .11 + .045 * Math.sin(time * 4), .02, .99);
       line.getPointAt(travel, bead.position);
       pin.material.opacity = power * (.16 + progress * .78);
-      route.material.opacity = power * .63;
+      route.material.opacity = power * .43;
       bead.material.opacity = power * 1.0;
     }
   };
@@ -193,7 +193,7 @@ function verdict(entry, local) {
   const assembly = entry.work.userData.scaleBeam;
   const markers = [-.37,.37].map((x,index) =>
     plane(local, .12, .035, lightSurface(index ? 0xcd512b : 0x7feac0), x, .075, .291));
-  const needle = box(local, 0, .49, .183, .008, .19, .006, lightSurface(0xf2d19a), false);
+  const needle = box(local, 0, 0, 0, .007, .179, .005, material(0x8a2316,.54,.12), false);
   // The dial pivots around its own hub.
   const pivot = new THREE.Group();
   pivot.position.set(0, .49, .18);
@@ -206,8 +206,9 @@ function verdict(entry, local) {
       const bias = x || lastSide * progress * .82;
       const angle = power * limit(bias, -.85, .85) * -.48;
       assembly.rotation.z = angle;
+      for (const tray of entry.work.userData.trays) tray.rotation.z = -angle;
       pivot.rotation.z = angle * 2.65;
-      needle.material.opacity = power * (.54 + progress * .38);
+      needle.material.emissive.setRGB(power*.24,power*.016,.002);
       markers[0].material.opacity = power * (side < 0 ? .92 : .16);
       markers[1].material.opacity = power * (side > 0 ? .92 : .16);
     }
@@ -260,15 +261,22 @@ function shaders(entry, local) {
 function camera(entry, local, room) {
   const iris = [];
   const focus = new THREE.Group();
-  focus.position.set(-.12, .42, .630);
+  focus.position.set(-.12,.42,.595);
   local.add(focus);
-  const rim = new THREE.Mesh(new THREE.TorusGeometry(.170, .012, 8, 42), lightSurface(0x97dcff));
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(.136,.003,8,64),lightSurface(0x97dcff));
   focus.add(rim);
-  const surface = material(0x656560, .42, .64);
-  for (let blade = 0; blade < 6; blade++) {
-    const angle = blade / 6 * Math.PI * 2;
-    const panel = box(focus, Math.cos(angle) * .105, Math.sin(angle) * .105, .009, .068, .12, .004, surface, false);
-    panel.rotation.z = angle;
+  const leaf = new THREE.Shape();
+  leaf.moveTo(.132,0);
+  leaf.quadraticCurveTo(.121,.081,.037,.112);
+  leaf.quadraticCurveTo(.017,.048,.046,-.035);
+  leaf.quadraticCurveTo(.109,-.018,.132,0);
+  const bladeShape = new THREE.ShapeGeometry(leaf,8);
+  const finishes = [material(0x343e41,.36,.54),material(0x243034,.41,.5)];
+  for (let blade=0;blade<8;blade++) {
+    const angle=blade*Math.PI/4;
+    const panel=new THREE.Mesh(bladeShape,finishes[blade%2]);
+    panel.position.z=blade*.0006;
+    focus.add(panel);
     iris.push({ panel, angle });
   }
   const image = display(room, 1.2, .85, 224, 0, 0, -4.491);
@@ -279,13 +287,13 @@ function camera(entry, local, room) {
     gesture: axis('y', 52),
     update({ power, progress, y }) {
       const focusAmount = limit(.30 + progress * .65 + y * .19, .1, 1);
-      rim.material.opacity = power * (.61 + focusAmount * .31);
+      rim.material.opacity = power * (.23 + focusAmount * .38);
       for (const { panel, angle } of iris) {
-        const radius = .103 + focusAmount * .02;
-        panel.position.x = Math.cos(angle) * radius;
-        panel.position.y = Math.sin(angle) * radius;
-        panel.rotation.z = angle + .28 + focusAmount * .41;
-        panel.visible = power > .1;
+        const offset = .022 * focusAmount;
+        panel.position.x = Math.cos(angle) * offset;
+        panel.position.y = Math.sin(angle) * offset;
+        panel.rotation.z = angle + focusAmount * .39;
+        panel.scale.setScalar(1 - offset * 7);
       }
       entry.work.getWorldPosition(point);
       image.mesh.position.x = point.x + .59;

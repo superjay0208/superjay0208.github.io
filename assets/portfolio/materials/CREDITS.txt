@@ -1,0 +1,8 @@
+Sources for the local WebP material maps
+Poly Haven, CC0 1.0  https://polyhaven.com/license
+
+shuttering  https://polyhaven.com/a/concrete
+slab        https://polyhaven.com/a/garage_floor
+steel       https://polyhaven.com/a/metal_plate_02
+
+Base color is sRGB. Normal maps follow OpenGL conventions. Roughness is linear.

@@ -1,16 +1,18 @@
 import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { titleGlyphs } from './title-outlines.mjs';
 
 export const stock = {
+  rubber: material(0x171819, .81),
   steel: material(0x777b76, .45, .64),
   black: material(0x343733, .71),
-  ivory: material(0xc8bbae, .72),
+  ivory: material(0xada392, .82),
   iron: material(0x413738, .84, .26),
   red: material(0x98432f, .74),
   brass: material(0xa78a58, .55, .4),
   blue: material(0x496f79, .59, .27),
-  glass: material(0x667c77, .19, 0, { envMapIntensity: 1.15 })
+  glass: material(0x172526, .15, .35, { envMapIntensity: 1.55 })
 };
 
 export function material(color, roughness = .87, metalness = 0, extra = {}) {
@@ -39,8 +41,81 @@ function cylinder(group, x, y, z, r, h, surface, segments = 20, r2 = r) {
   return mesh(group, new THREE.CylinderGeometry(r, r2, h, segments), x, y, z, surface);
 }
 
+export function casing(group, x, y, z, w, h, d, radius, surface, shadow = true) {
+  return mesh(group, new RoundedBoxGeometry(w, h, d, 1, radius), x, y, z, surface, shadow);
+}
+
+export function turned(group, profile, x, y, z, surface, segments = 48) {
+  const points = profile.map(([r, height]) => new THREE.Vector2(r, height));
+  return mesh(group, new THREE.LatheGeometry(points, segments), x, y, z, surface);
+}
+
+export function barrel(group, x, y, z, radius, length, surface, segments = 48) {
+  const part = cylinder(group, x, y, z, radius, length, surface, segments);
+  part.rotation.x = Math.PI / 2;
+  return part;
+}
+
+export function screw(group, x, y, z, r = .015) {
+  barrel(group, x, y, z, r * 1.25, .007, stock.rubber, 16);
+  barrel(group, x, y, z + .004, r, .009, stock.steel, 16);
+  box(group, x, y, z + .009, r * 1.49, .0035, .002, stock.rubber, false).rotation.z = (x - y) * 11;
+}
+
+function climbingBoard(group, width, height, z, slope, holds) {
+  const panel = new THREE.Group();
+  panel.position.set(0, height * .5 + .04, z);
+  panel.rotation.x = slope;
+  group.add(panel);
+  casing(panel, 0, 0, -.048, width, height, .096, .018, stock.iron);
+  const face = stock.black.clone();
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 512;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#dddad1';
+  ctx.fillRect(0,0,512,512);
+  for (let y = 24; y < 512; y += 31) for (let x = 25; x < 505; x += 42) {
+    for (const [ink, offset, r] of [['#ffffff',2,5],['#363435',0,5],['#0b1111',1,3]]) {
+      ctx.beginPath();
+      ctx.arc(x + (y % 2) * 21, y + offset, r, 0, Math.PI * 2);
+      ctx.fillStyle = ink;
+      ctx.fill();
+    }
+  }
+  face.map = new THREE.CanvasTexture(canvas);
+  face.map.colorSpace = THREE.SRGBColorSpace;
+  mesh(panel, new THREE.PlaneGeometry(width - .02, height - .04), 0, 0, .001, face, false);
+  for (const side of [-1, 1]) {
+    const x = (width / 2 - .026) * side;
+    casing(panel, x, 0, -.008, .051, height, .043, .006, stock.steel);
+    for (let i = -2; i <= 2; i++) screw(panel, x, height * i * .226, .014, .011);
+    cylinder(group, x, .048, z - slope * height / 2 - .045, .052, .096, stock.rubber);
+  }
+  for (const [x, y, radius, paint] of holds) {
+    const anchor = new THREE.Group();
+    anchor.position.set(x, y - panel.position.y, .002);
+    anchor.rotation.z = 3 * x + .41 * y;
+    panel.add(anchor);
+    // Sculpt an asymmetric resin lip, leaving the socket and the mounting face true.
+    const rock = turned(anchor, [[1,0],[.99,.16],[.93,.37],[.8,.56],[.68,.63],
+      [.5,.59],[.32,.51],[.22,.50],[.19,.46],[.19,.27],[0,.27]], 0,0,0,paint,36);
+    const p = rock.geometry.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      const u = p.getX(i), v = p.getZ(i), w = p.getY(i), a = Math.atan2(v,u);
+      const k = THREE.MathUtils.smoothstep(Math.hypot(u,v),.24,.87);
+      const bump = Math.sin(3*a + 15*x) * .114 + .07*Math.cos(5*a - 5*y);
+      p.setXYZ(i, u*(1+k*bump), w*(1+k*(.27*Math.sin(a)+bump)), v*(1+k*(bump-.23)));
+    }
+    rock.geometry.computeVertexNormals();
+    rock.rotation.x = Math.PI / 2;
+    rock.scale.setScalar(radius);
+    barrel(anchor,0,0,radius*.32,radius*.158,radius*.1,stock.steel,16);
+    barrel(anchor,0,0,radius*.375,radius*.087,.003,stock.rubber,6);
+  }
+}
+
 function ring(group, x, y, z, radius, thickness, surface) {
-  return mesh(group, new THREE.TorusGeometry(radius, thickness, 8, 26), x, y, z, surface);
+  return mesh(group, new THREE.TorusGeometry(radius, thickness, 8, 48), x, y, z, surface);
 }
 
 // Batch static parts by material and shadow flags, while keeping projectors and exhibits movable.
@@ -80,7 +155,8 @@ export function batch(group) {
 export function makeTitle() {
   const group = new THREE.Group();
   const surface = material(0xc3bfb2, .53, .30, {
-    bumpMap: stock.steel.bumpMap, bumpScale: .005, envMapIntensity: .62
+    normalMap: stock.steel.normalMap, normalScale: new THREE.Vector2(.26, .26),
+    roughnessMap: stock.steel.roughnessMap, envMapIntensity: .62
   });
   const edge = material(0x6c665c, .58, .51);
   let advance = 0;
@@ -99,7 +175,7 @@ export function makeTitle() {
     if (shapes.length) {
       const geometry = new THREE.ExtrudeGeometry(shapes, {
         depth: .105, bevelEnabled: true, bevelThickness: .017, bevelSize: .012,
-        bevelSegments: 1, steps: 1, curveSegments: 5
+        bevelSegments: 3, steps: 1, curveSegments: 9
       });
       const letter = new THREE.Mesh(geometry, [surface, edge]);
       letter.castShadow = letter.receiveShadow = true;
@@ -126,7 +202,7 @@ function plaque(group, text, y, width) {
   ctx.fillText(text, 41, 60);
   const map = new THREE.CanvasTexture(canvas);
   map.colorSpace = THREE.SRGBColorSpace;
-  mesh(group, new THREE.PlaneGeometry(width, width * .215), 0, y, .438, material(0xffffff, .9, 0, { map }), false);
+  mesh(group, new THREE.PlaneGeometry(width, width * .215), 0, y, .439, material(0xffffff, .75, .08, { map, emissive: 0x555148, emissiveMap: map }), false);
 }
 
 function prismGlass() {
@@ -155,7 +231,19 @@ function prismGlass() {
         float inkDistance = abs(hit.y - .010);
         float mark = (1. - smoothstep(.006, .017, inkDistance)) * step(abs(hit.x), .44);
         outgoingLight = mix(outgoingLight, vec3(.38, .33, .20), mark * .68);
-        diffuseColor.a = clamp(.19 + .59 * edge + .68 * mark, 0., .88);
+        // Polished edges catch the strip lights. Trace their refraction on the rear face too.
+        vec3 distances = vec3(prismPoint.y + .24,
+          dot(prismPoint.xy - vec2(-.36, -.24), vec2(.83205, -.5547)),
+          dot(prismPoint.xy - vec2(.35, -.24), vec2(-.86543, -.50104)));
+        float lip = min(distances.x,min(distances.y,distances.z));
+        float bevel = 1. - smoothstep(.0,.008,abs(lip + .006));
+        float facet = 1. - smoothstep(.0,.02,abs(lip - .014));
+        float rear = 1. - smoothstep(.002,.011,abs(abs(hit.x) - (.212 - .603 * hit.y)));
+        float caustic = max(bevel, max(rear * .52, facet * .21));
+        float side = 1. - abs(localNormal.z);
+        outgoingLight = mix(outgoingLight, vec3(.044,.126,.133), side * .62);
+        outgoingLight += vec3(.52,.87,.94) * caustic * (1.15 + edge);
+        diffuseColor.a = clamp(.145 + .50 * edge + .64 * mark + caustic * .65 + .28 * side, 0., .91);
         #include <opaque_fragment>`);
   };
   return surface;
@@ -165,7 +253,7 @@ function objects() {
   const { steel, black, ivory, iron, red, brass, blue, glass } = stock;
   return {
     optics(group) {
-      box(group, 0, .045, 0, .91, .09, .74, black);
+      casing(group, 0, .045, 0, 1.12, .09, .74, .022, black);
       const wedge = new THREE.Shape();
       wedge.moveTo(-.36, -.24);
       wedge.lineTo(.35, -.24);
@@ -187,101 +275,151 @@ function objects() {
         box(mount, x, -.249, .107, .103, .070, .31, steel);
         cylinder(mount, x, -.209, .230, .021, .011, brass, 12);
       }
-      for (const [index, color] of [0xbb6750, 0xca9855, 0x7f995e, 0x65939e].entries()) {
-        box(group, -.51 + index * .07, .1, .31, .05, .045, .17, material(color, .62));
+      for (const x of [-.292,.293]) {
+        cylinder(mount,x,-.174,.272,.018,.11,steel,16);
+        cylinder(mount,x,-.124,.272,.025,.013,brass,20);
       }
-      ring(group, -.34, .4, .04, .22, .027, brass).rotation.y = -.38;
+      const lens = new THREE.Group();
+      lens.position.set(-.395,.4,.216);
+      lens.rotation.y = -.38;
+      group.add(lens);
+      for (const [z,r,t,m] of [[-.083,.198,.021,black],[-.046,.19,.012,steel],[0,.196,.02,brass],[.018,.171,.007,iron]]) {
+        ring(lens, 0, 0, z, r, t, m);
+      }
+      turned(lens, [[.202,-.083],[.202,0],[.167,0],[.167,-.083]], 0,0,0,black).rotation.x = Math.PI / 2;
+      const filter = material(0x78958a,.09,.32,{transparent:true,opacity:.29,envMapIntensity:1.6});
+      mesh(lens,new THREE.CircleGeometry(.168,48),0,0,.009,filter,false);
+      cylinder(group, -.395, .14, .18, .03, .17, brass);
+      cylinder(group, -.395, .106, .18, .062,.033,steel);
     },
     motion(group) {
-      box(group, 0, .7, -.16, .995, 1.32, .13, iron).rotation.z = -.045;
-      for (const [x, y, radius] of [[-.28,.32,.17],[.17,.5,.13],[-.19,.81,.185],[.22,1.09,.16]]) {
-        const hold = mesh(group, new THREE.IcosahedronGeometry(radius, 1), x, y, -.02, y > .6 ? red : blue);
-        hold.scale.set(1.1, .78, .6);
-      }
+      climbingBoard(group, 1.03, 1.32, -.10, 0,
+        [[-.28,.32,.171,blue],[.17,.5,.14,blue],[-.19,.81,.185,red],[.22,1.09,.16,red]]);
       for (const x of [-.39, .38]) {
-        tube(group, [[x, .1, .18], [x, .33, .21], [x * .78, .59, .27], [x * .55, .76, .12]], .024, brass);
+        tube(group, [[x, .05, .18], [x, .33, .21], [x * .78, .59, .27], [x * .55, .76, .12]], .018, brass);
+        cylinder(group,x,.04,.18,.065,.08,steel);
       }
       ring(group, 0, .89, .17, .24, .011, steel);
     },
     research(group) {
-      for (let depth = 0; depth < 3; depth++) {
+      for (let depth = 1; depth < 3; depth++) {
         const plate = new THREE.Group();
         plate.position.set((depth - 1) * .10, .51 + depth * .05, (depth - 1) * -.18);
-        plate.rotation.y = .23;
+        plate.rotation.y = .11;
         group.add(plate);
-        box(plate, 0, 0, -.04, .86, .85, .05, black);
+        casing(plate, 0, 0, -.04, .86, .85, .05,.016, black);
         for (let row = 0; row < 5; row++) for (let col = 0; col < 5; col++) {
-          const tones = depth === 0 ? [glass, black, ivory, blue] : [steel, iron, whiteChip, red];
           const value = (col * 3 + row * 7 + col * row + depth) % 4;
-          box(plate, (col - 2) * .142, (row - 2) * .142, 0, .133, .133, .034 + .012 * value, tones[value]);
+          box(plate, (col - 2) * .142, (row - 2) * .142, 0, .133, .133, .034 + .012 * value, [steel,iron,ivory,red][value]);
         }
       }
-      const path = Array.from({ length: 13 }, (_, i) => {
-        const x = (i - 6) * .073;
-        return [x, .11 + .22 * Math.exp(-Math.abs(x) * 6.5), .43];
-      });
-      tube(group, path, .012, brass, 20);
     },
     crux(group) {
-      const board = material(0x535046, .86, 0);
-      const slope = box(group, 0, .57, -.1, 1.07, 1.14, .10, board);
-      box(group, 0, .099, .063, 1.05, .074, .06, ivory);
-      slope.rotation.x = -.27;
-      for (const [x, y, size, tone] of [[-.25,.24,.2,ivory],[.24,.46,.16,brass],[-.07,.69,.16,ivory],[.24,.89,.135,brass],[-.21,1.08,.20,ivory]]) {
-        const chip = mesh(group, new THREE.DodecahedronGeometry(size, 0), x, y, Math.sin((y - .56) * .52) + .04, tone);
-        chip.scale.set(1, .81 + size * .7, .57);
-        chip.rotation.z = x * 1.6 + y * .34;
+      climbingBoard(group, 1.07, 1.16, -.032, -.27,
+        [[-.25,.24,.174,ivory],[.24,.46,.168,red],[-.07,.69,.14,ivory],[.24,.89,.149,red],[-.21,1.055,.17,ivory]]);
+      group.userData.route = [[-.36,.10,.278],[-.25,.26,.236],[.24,.485,.187],[-.07,.713,.104],[.24,.911,.06],[-.21,1.062,.03]];
+      for (const [x,y,z] of group.userData.route.slice(1)) {
+        barrel(group,x,y,z-.046,.012,.092,stock.iron,12);
+        barrel(group,x,y,z,.02,.013,brass,12);
       }
-      tube(group, [[-.33, .08, .31], [-.10, .21, .40], [.29, .39, .34], [-.05, .63, .20], [.14, .93, .24]], .009, red);
+      tube(group,group.userData.route,.009,red,44);
     },
     counts(group) {
-      box(group, 0, .055, 0, .98, .10, .56, iron);
-      cylinder(group, 0, .39, 0, .055, .66, brass);
+      casing(group, 0, .055, 0, .98, .11, .56, .029, iron);
+      casing(group, 0, .11, 0, .94, .016, .52, .007, brass);
+      turned(group, [[.18,0],[.18,.016],[.16,.024],[.16,.04],[.1,.05],[.07,.076],
+        [.062,.11],[.064,.127],[.047,.138],[.042,.52],[.066,.551],[.066,.604],[0,.604]],0,.118,0,brass);
+      for (const h of [.26,.284,.62]) cylinder(group,0,h,0,.056,.011,iron,36);
       const beam = new THREE.Group();
       beam.position.y = .72;
       beam.userData.articulated = true;
       group.add(beam);
       group.userData.scaleBeam = beam;
-      box(beam, 0, 0, 0, .96, .037, .048, brass);
-      for (const [x, y, surface] of [[-.37,-.25,black],[.37,-.29,ivory]]) {
-        for (const z of [-.11, .11]) tube(beam, [[x, 0, 0], [x, y, z]], .009, brass, 5);
-        cylinder(beam, x, y, 0, .22, .047, surface, 14);
+      group.userData.trays = [];
+      casing(beam, 0, 0, 0, .81, .046, .048,.009, brass);
+      casing(beam, 0, 0, .025, .75, .013, .003, .001, iron);
+      for (const x of [-.37,.37]) {
+        screw(beam,x,0,.027,.023);
+        const pan = new THREE.Group();
+        pan.userData.articulated = true;
+        pan.position.x = x;
+        beam.add(pan);
+        group.userData.trays.push(pan);
+        for (let i = 0; i < 3; i++) {
+          const a = i * Math.PI * 2 / 3;
+          tube(pan, [[0,0,0],[.18*Math.sin(a),-.293,-.18*Math.cos(a)]], .0045, brass, 2);
+        }
+        turned(pan,[[0,0],[.08,0],[.128,.01],[.17,.035],[.19,.058],[.19,.067],
+          [.178,.067],[.159,.044],[.123,.025],[.08,.017],[0,.017]],0,-.35,0,steel);
+        ring(pan,0,-.286,0,.188,.005,brass).rotation.x = Math.PI / 2;
+        const mass = turned(pan,[[0,0],[.084,0],[.092,.008],[.092,.022],[.08,.031],[.074,.102],
+          [.065,.114],[.032,.12],[.032,.135],[.048,.141],[.048,.16],[.044,.164],[0,.164]],0,-.333,0,x<0?iron:brass);
+        mass.scale.y = x < 0 ? 1 : .78;
+        batch(pan);
       }
-      ring(group, 0, .76, 0, .073, .015, steel);
+      batch(beam);
+      barrel(group,0,.72,.035,.056,.068,steel);
+      screw(group,0,.72,.072,.027);
+      ring(group, 0, .79, 0, .073, .013, steel);
     },
     rendering(group) {
       group.userData.renderSurfaces = [];
       for (let i = 0; i < 3; i++) {
+        const x = (i-1)*.37, h = i === 1 ? .31 : .07;
         const tone = [steel, red, ivory][i].clone();
         tone.emissive.set([0x1b74aa, 0xb04121, 0xffab6a][i]);
         tone.emissiveIntensity = 0;
         group.userData.renderSurfaces.push(tone);
         tone.roughness = [.37, .64, .81][i];
-        const piece = mesh(group, new THREE.IcosahedronGeometry(.23, 1), (i - 1) * .37, .25 + (i === 1 ? .24 : 0), -.03, tone);
-        piece.scale.set(.84, 1.42, .84);
-        piece.rotation.y = .19;
-        box(group, (i - 1) * .37, .035, -.045, .34, .07, .53, black);
-        for (let band = 0; band < 3; band++) {
-          const line = ring(group, (i - 1) * .37, .21 + band * .12 + (i === 1 ? .24 : 0), -.03, .14 + band * .019, .009, black);
-          line.rotation.x = Math.PI / 2;
-        }
+        casing(group,x,h/2,-.045,.355,h,.53,.014,black);
+        cylinder(group,x,h+.009,0,.166,.018,brass,48);
+        // The same turned silhouette exposes highlights, halftone and contour shading.
+        turned(group,[[0,0],[.148,0],[.148,.019],[.14,.03],[.131,.032],[.138,.049],
+          [.12,.075],[.093,.094],[.078,.12],[.06,.17],[.048,.225],[.05,.275],
+          [.069,.306],[.112,.319],[.119,.33],[.113,.346],[.072,.36],[.063,.369],
+          [.092,.394],[.108,.417],[.12,.45],[.124,.48],[.12,.511],[.108,.542],
+          [.088,.568],[.062,.587],[.032,.6],[0,.604]],x,h+.018,0,tone,56);
       }
     },
     vision(group) {
-      box(group, 0, .4, 0, .86, .64, .58, black);
-      box(group, 0, .63, .22, .83, .15, .22, steel);
-      for (let i = 0; i < 4; i++) {
-        const lens = cylinder(group, -.12, .42, .27 + .058 * i, .255 - i * .028, .13, i % 2 ? brass : iron, 26);
-        lens.rotation.x = Math.PI / 2;
+      casing(group,0,.344,0,1.054,.603,.415,.063,black);
+      casing(group,0,.097,0,1.066,.082,.428,.035,steel);
+      casing(group,0,.612,0,1.066,.156,.428,.04,steel);
+      casing(group,0,.536,0,1.06,.013,.421,.006,iron);
+      for (const x of [-.38,.38]) cylinder(group,x,.028,0,.074,.056,stock.rubber);
+      casing(group,.38,.332,.195,.233,.428,.141,.061,stock.rubber);
+      for (let i = 0; i < 12; i++) box(group,.398,.177+i*.028,.265,.106,.007,.007,black,false);
+      casing(group,-.12,.444,.211,.53,.471,.083,.039,iron);
+      const housing = new THREE.Shape();
+      housing.moveTo(-.215,0);
+      housing.lineTo(-.104,.176);
+      housing.lineTo(.104,.176);
+      housing.lineTo(.215,0);
+      housing.closePath();
+      mesh(group,new THREE.ExtrudeGeometry(housing,{depth:.373,bevelSize:.012,bevelThickness:.014,bevelSegments:3}),-.12,.675,-.173,steel);
+      casing(group,-.12,.753,.22,.235,.094,.034,.011,black);
+      casing(group,-.12,.753,.239,.174,.056,.009,.004,glass);
+      for (const x of [-.395,.339]) {
+        cylinder(group,x,.708,0,.107,.038,iron,40);
+        cylinder(group,x,.744,0,.097,.05,steel,48);
+        cylinder(group,x,.775,0,.075,.014,black,40);
+        for (let i=0;i<36;i++) {
+          const a=i*Math.PI/18;
+          box(group,x+.097*Math.sin(a),.744,.097*Math.cos(a),.005,.038,.006,iron,false).rotation.y=a;
+        }
       }
-      const optic = cylinder(group, -.12, .42, .55, .143, .025, glass, 28);
-      optic.rotation.x = Math.PI / 2;
-      box(group, .29, .62, .30, .13, .08, .02, ivory);
-      for (const x of [-.36, .35]) tube(group, [[x, 0, -.15], [x * .6, .26, -.03], [x * .72, .22, .33]], .019, steel);
+      cylinder(group,.198,.712,.11,.046,.044,black);
+      cylinder(group,.198,.746,.11,.036,.024,red);
+      casing(group,.322,.614,.219,.201,.089,.019,.008,black);
+      casing(group,.322,.614,.231,.153,.065,.008,.004,glass);
+      for (const [z,r,length,tone] of [[.269,.265,.046,steel],[.314,.241,.049,black],
+        [.346,.237,.015,brass],[.415,.217,.131,stock.rubber],[.49,.222,.019,steel],
+        [.525,.214,.054,black],[.563,.218,.028,iron],[.58,.215,.012,steel]]) {
+        barrel(group,-.12,.42,z,r,length,tone,64);
+      }
     }
   };
 }
-const whiteChip = material(0x8b887d, .8);
 const builders = objects();
 const mark = {
   optics: '01 / OPTICS',
@@ -299,14 +437,15 @@ export function makeExhibit(id) {
   const work = new THREE.Group();
   root.add(plinth, work);
   const broad = id === 'counts' || id === 'rendering';
-  const shallow = id === 'motion' || id === 'crux';
-  box(plinth, 0, -.048, 0, broad ? 1.43 : 1.26, .096, .92, stock.steel);
-  box(plinth, 0, -.34, shallow ? -.093 : 0, broad ? 1.24 : 1.12, .51, shallow ? .68 : .87, stock.black);
-  box(plinth, 0, -.16, .441, 1.05, .033, .015, stock.iron, false);
+  const w = broad ? 1.43 : 1.26;
+  casing(plinth, 0, -.048, 0, w, .096, .92,.016, stock.steel);
+  casing(plinth, 0, -.34, 0, w-.15, .51, .85, .024, stock.black);
+  casing(plinth, 0, -.125, 0, w-.12, .044, .865,.011, stock.rubber);
+  casing(plinth,0,-.36,.428,.789,.189,.019,.009,stock.steel);
   plaque(plinth, mark[id], -.36, .69);
-  for (const x of [-.49, .49]) {
-    box(plinth, x, -.235, .446, .034, .294, .018, stock.steel);
-    box(plinth, x, -.539, .31, .125, .065, .158, stock.iron);
+  for (const side of [-1, 1]) {
+    screw(plinth,side*.367,-.36,.439,.013);
+    for (let j=0;j<7;j++) box(plinth,side*.471,-.239-j*.034,.426,.082,.014,.004,stock.rubber,false);
   }
   builders[id](work);
   batch(plinth);

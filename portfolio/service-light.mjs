@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { batch, box, material, stock, tube } from './objects.mjs';
+import { batch, box, casing, material, stock, tube } from './objects.mjs';
 import { randomSequence } from './atmosphere.mjs';
 import { makePaperMaterials } from './paper-material.mjs';
 
@@ -18,16 +18,24 @@ function beamAt(point, source, heading, tangent, offset) {
 function makeBreaker(scene) {
   const body = new THREE.Group();
   const ceramic = material(0xded0ac, 0.32, 0.08);
-  const enamel = material(0x64695e, 0.47, 0.45, { map: stock.steel.map });
+  const enamel = stock.steel.clone();
+  enamel.color.set(0x616962);
   const handle = material(0xa9441c, 0.34, 0.14);
-  box(body, 0, 0.065, 0, 0.64, 0.13, 0.64, stock.black);
-  box(body, 0, 0.123, -0.015, 0.6, 0.12, 0.6, enamel);
-  box(body, 0, 0.185, 0, 0.39, 0.051, 0.45, ceramic);
-  box(body, 0, 0.22, 0, 0.25, 0.05, 0.32, stock.black);
-  for (const x of [-0.245, 0.245])
-    for (const z of [-0.233, 0.233]) {
-      box(body, x, 0.189, z, 0.038, 0.012, 0.038, stock.steel, false);
+  casing(body,0,.065,0,.64,.13,.64,.032,stock.black);
+  casing(body,0,.123,-.015,.6,.12,.6,.028,enamel);
+  casing(body,0,.185,0,.39,.051,.45,.023,ceramic);
+  casing(body,0,.22,0,.25,.05,.32,.016,stock.rubber);
+  for (const x of [-.245,.245]) {
+    for (const z of [-.233,.233]) {
+      const bolt = new THREE.Mesh(new THREE.CylinderGeometry(.023,.027,.014,8),stock.steel);
+      bolt.position.set(x,.188,z);
+      body.add(bolt);
+      box(body,x,.196,z,.034,.002,.005,stock.rubber,false).rotation.y = (x-z)*3;
     }
+    for (let i=0;i<5;i++) box(body,x,.184,-.16+.028*i,.06,.003,.013,stock.rubber,false);
+  }
+  for (const x of [-.145,.145]) for (const z of [-.169,.169])
+    box(body,x,.211,z,.051,.003,.014,stock.iron,false);
   for (const x of [-0.108, 0.108]) {
     box(body, x, 0.234, 0, 0.058, 0.085, 0.12, ceramic);
   }
@@ -52,6 +60,12 @@ function makeBreaker(scene) {
   grip.position.y = 0.252;
   grip.castShadow = true;
   lever.add(grip);
+  for (let i=-6;i<=6;i++) {
+    const rib = new THREE.Mesh(new THREE.TorusGeometry(.053,.003,6,20),Math.abs(i)===6?stock.brass:stock.red);
+    rib.position.set(i*.018,.252,0);
+    rib.rotation.y=Math.PI/2;
+    lever.add(rib);
+  }
   batch(lever);
   body.add(lever);
   lever.position.y = 0.247;
@@ -442,7 +456,7 @@ export function makeServiceLight(scene) {
   function layout(narrow, bench, aspect) {
     phone = narrow;
     const [x, y, z, w] = bench;
-    const side = phone ? clamp(aspect * 0.61, 0.21, 0.32) : 0.382;
+    const side = phone ? clamp(aspect * .65, .225, .352) : .406;
     breaker.body.position.set(x + w * side, y + 0.097, z - (phone ? 0.07 : 0.16));
     breaker.body.rotation.y = phone ? -0.12 : -0.21;
     breaker.body.scale.setScalar(phone ? 0.85 : 1.03);

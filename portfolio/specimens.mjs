@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { generateTeachingImage } from '../research/image-lab.mjs';
 import { haar2D } from '../research/math.mjs';
-import { box, material, stock, tube } from './objects.mjs';
+import { barrel, batch, box, casing, material, screw as fastener, stock, tube, turned } from './objects.mjs';
 
 function add(group, geometry, surface, x, y, z, shadow = true) {
   const mesh = new THREE.Mesh(geometry, surface);
@@ -12,14 +12,10 @@ function add(group, geometry, surface, x, y, z, shadow = true) {
   return mesh;
 }
 
-function fastener(group, x, y, z, r = .015) {
-  const screw = add(group, new THREE.CylinderGeometry(r, r, .012, 6), stock.steel, x, y, z);
-  screw.rotation.x = Math.PI / 2;
-}
-
 function screenTexture(render) {
   const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = 256;
+  canvas.width = canvas.height = 512;
+  canvas.getContext("2d").scale(2,2);
   render(canvas.getContext('2d'));
   const map = new THREE.CanvasTexture(canvas);
   map.colorSpace = THREE.SRGBColorSpace;
@@ -41,60 +37,72 @@ function traceGraph(ctx) {
   }
 }
 
-function opticalDetail(group, glass) {
-  const bracket = stock.steel;
-  for (const x of [-.30, .35]) {
-    box(group, x, .12, 0, .08, .24, .61, bracket);
+function opticalDetail(group) {
+  const { steel, brass, iron, rubber } = stock;
+  const turntable = turned(group, [[.354,0],[.354,.009],[.344,.017],[.344,.022],[0,.022]], .08,.09,-.04,steel,64);
+  turntable.receiveShadow = true;
+  for (let i=-12; i<=12; i++) {
+    const a = i*.085;
+    const tick = box(group,.08+.318*Math.sin(a),.113,-.04+.318*Math.cos(a),.006,.002,i%3?.023:.046,rubber,false);
+    tick.rotation.y=a;
+  }
+  for (const x of [-.492, .492]) {
+    casing(group, x, .096, 0, .06, .018,.622,.007,steel);
     for (const z of [-.25, .25]) {
-      add(group, new THREE.CylinderGeometry(.032, .032, .018, 6), stock.brass, x, .247, z);
+      add(group,new THREE.CylinderGeometry(.022,.022,.019,6), brass,x,.111,z);
     }
   }
+  for (const x of [-.27,.37]) {
+    casing(group,x,.222,-.234,.035,.28,.05,.009,iron);
+    fastener(group,x,.34,-.204);
+  }
+  const support = new THREE.Group();
+  support.position.set(.464,.193,.26);
+  support.rotation.y = -.24;
+  group.add(support);
+  casing(support,0,0,0,.163,.216,.052,.016,iron);
   for (let ray = 0; ray < 6; ray++) {
     const color = material([0x902e26, 0xbc5732, 0xcd982e, 0x638e56, 0x5990ac, 0x685c91][ray], .4, .2);
-    box(group, .40 + ray * .028, .171, .07 + ray * .026, .014, .05, .29, color).rotation.y = -.36;
+    box(support, (ray-2.5)*.021, 0,.027, .018,.14,.006,color,false);
   }
-  add(group, new THREE.TorusGeometry(.143, .012, 10, 36), glass, -.34, .40, .069).rotation.y = -.38;
-  const pointer = interfacePlate(group, screenTexture(ctx => {
-    traceGraph(ctx);
-    ctx.strokeStyle = '#adb9a7';
-    ctx.lineWidth = 6;
-    ctx.beginPath();
-    ctx.moveTo(0, 160);
-    ctx.lineTo(100, 160);
-    ctx.lineTo(170, 48);
-    ctx.lineTo(245, 160);
-    ctx.stroke();
-  }), .46, .348, -.17, .205, .203);
-  pointer.rotation.y = -.20;
+  for (const x of [-.049,.049]) fastener(support,x,-.085,.027,.008);
 }
 
 function glove(group) {
-  const metal = stock.steel, rubber = stock.black;
+  const { steel, brass, rubber, ivory, iron } = stock;
   const origin = new THREE.Group();
-  origin.position.set(.30, .57, .285);
+  origin.position.set(.264, .55, .285);
   origin.rotation.set(.1, .25, -.27);
+  origin.scale.setScalar(1.32);
   group.add(origin);
-  const palm = add(origin, new THREE.SphereGeometry(1, 22, 16), rubber, 0, 0, 0);
-  palm.scale.set(.122, .163, .067);
-  const plate = box(origin, 0, .015, .048, .168, .16, .046, metal);
-  plate.rotation.z = -.12;
+  casing(origin,0,0,0,.229,.254,.106,.048,rubber);
+  casing(origin,0,.003,.049,.195,.197,.046,.023,steel);
+  casing(origin,0,.022,.075,.137,.11,.012,.005,iron);
+  for (let i=-2;i<=2;i++) box(origin,.022*i,.021,.081,.011,.082,.004,rubber,false);
+  for (const x of [-.077,.077]) for (const y of [-.073,.082]) fastener(origin,x,y,.072,.008);
   group.userData.fingers = [];
-  for (let finger = 0; finger < 5; finger++) {
-    const x = (finger - 2) * .048;
-    const y = finger === 0 ? .052 : .135;
-    const extension = finger === 0 ? .104 : .19 - Math.abs(finger - 2) * .024;
-    const curl = .05 + Math.abs(finger - 2) * .022;
+  for (let i = 0; i < 5; i++) {
     const pivot = new THREE.Group();
-    pivot.position.set(x, y, 0);
+    pivot.position.set((i-2.5)*.056, i === 0 ? -.012 : .115, 0);
+    pivot.rotation.z = i===0 ? .72 : (2.5-i)*.085;
     pivot.userData.articulated = true;
     origin.add(pivot);
     group.userData.fingers.push(pivot);
-    tube(pivot, [[0, 0, .013], [x * .17, extension * .55, .028],
-      [x * .32, extension, curl]], .019, metal, 10);
-    add(pivot, new THREE.SphereGeometry(.024, 12, 8), stock.brass, x * .17, extension * .55, .026);
-    add(pivot, new THREE.SphereGeometry(.023, 12, 8), rubber, x * .32, extension, curl);
+    const length = [.128,.166,.201,.183,.144][i];
+    for (let j=0;j<3;j++) {
+      const y=length*j/3;
+      barrel(pivot,0,y,.019*j,.026-j*.002,.047-j*.003,brass,16);
+      fastener(pivot,0,y,.025+.019*j,.01);
+      casing(pivot,0,y+length/6,.01+.019*j,.042-.003*j,length/3,.041,.013,j===2?rubber:ivory).rotation.x=.32;
+    }
+    batch(pivot);
   }
-  tube(origin, [[.018,-.12,0],[.036,-.19,.01],[.09,-.29,-.10],[.005,-.46,-.19]], .024, rubber, 12);
+  for (let i=0;i<4;i++) {
+    add(origin,new THREE.CylinderGeometry(.074-i*.007,.075-i*.007,.023,26),i%2?steel:rubber,0,-.12-i*.024,0);
+  }
+  add(group,new THREE.CylinderGeometry(.056,.076,.061,24),iron,.158,.031,.094);
+  tube(origin, [[0,-.18,0],[.026,-.24,.01],[.063,-.295,-.10],[.023,-.431,-.135]], .03, rubber, 12);
+  tube(origin, [[-.043,-.146,0],[-.093,-.215,-.031],[-.057,-.322,-.104],[.023,-.431,-.135]], .009, brass, 14);
 }
 
 function researchPlate(group) {
@@ -132,107 +140,138 @@ function researchPlate(group) {
   front.position.set(-.087, .48, .285);
   front.rotation.y = .11;
   group.add(front);
-  box(front, 0, 0, 0, .99, .76, .09, stock.black);
+  casing(front,0,0,0,1.025,.773,.092,.024,stock.steel);
+  casing(front,0,0,.045,.722,.727,.014,.007,stock.rubber);
+  for (const side of [-1,1]) {
+    const x=side*.427;
+    for (let i=0;i<12;i++) box(front,x,.282-i*.024,.047,.083,.01,.004,stock.rubber,false);
+    for (const y of [-.21,-.074]) {
+      barrel(front,x,y,.063,.052,.041,stock.black,28);
+      barrel(front,x,y,.088,.039,.014,stock.brass,28);
+      box(front,x,y,.096,.007,.055,.003,stock.rubber,false).rotation.z=side*y*7;
+    }
+  }
   // Rails continue toward the operator so the moving glass stays visibly supported.
   for (const x of [-.56, .44]) {
-    box(group, x, .087, .19, .082, .083, .98, stock.steel);
-    box(group, x, .15, .36, .038, .082, .68, stock.brass);
+    casing(group,x,.064,.151,.082,.128,.925,.012,stock.steel);
+    casing(group,x,.147,.307,.043,.067,.612,.009,stock.brass);
+    casing(group,x,.104,.619,.079,.158,.023,.008,stock.iron);
+    fastener(group,x,.13,.633,.018);
     box(group, x, .235, .02, .055, .37, .067, stock.steel);
-    box(front, x + .087, -.32, .012, .075, .083, .13, stock.steel);
+    casing(front,x+.087,-.339,.012,.09,.086,.151,.011,stock.steel);
   }
-  interfacePlate(front, map, 0, 0, .048, .91, .69);
-  for (const x of [-.465, .465]) for (const y of [-.354, .354]) fastener(front, x, y, .05);
+  interfacePlate(front, map, 0, 0, .053, .68, .68);
+  for (const x of [-.465, .465]) for (const y of [-.354, .354]) fastener(front,x,y,y>0?.05:.088);
+  batch(front);
   tube(group, [[-.50,.19,.15],[-.54,.079,.15],[-.46,.034,-.05],[-.24,.05,-.21]], .018, stock.brass, 12);
 }
 
 function routeFrame(group) {
-  for (const x of [-.53, .53]) {
-    box(group, x, .55, .062, .027, 1.12, .032, stock.steel).rotation.x = -.27;
-    for (let drill = 0; drill < 8; drill++) {
-      const y = .15 + drill * .115;
-      fastener(group, x * .91, y, .072 - Math.sin((y - .55) * .27), .012);
-    }
+  for (const x of [-.46, .46]) {
+    casing(group,x,.033,0,.097,.066,.694,.011,stock.steel);
+    tube(group,[[x,.063,-.31],[x,.39,-.24],[x,.93,-.182]],.023,stock.iron);
+    casing(group,x,.087,.198,.065,.094,.051,.009,stock.steel);
+    fastener(group,x,.092,.225);
   }
-  box(group, -.35, .105, .14, .20, .105, .049, stock.red);
-  box(group, .35, .105, .14, .20, .105, .049, stock.ivory);
+  casing(group,-.36,.068,.24,.14,.136,.067,.012,stock.iron);
+  fastener(group,-.36,.09,.274,.025);
 }
 
 function measuringScale(group) {
   const dial = screenTexture(ctx => {
-    ctx.fillStyle = '#2a2e2c';
-    ctx.fillRect(0, 0, 256, 256);
-    ctx.translate(128, 128);
-    ctx.fillStyle = '#9d8b61';
+    ctx.fillStyle = '#dfd8bd';
+    ctx.fillRect(0,0,256,256);
+    ctx.translate(128,128);
+    ctx.strokeStyle = ctx.fillStyle = '#1e2121';
+    ctx.lineWidth=1.4;
     ctx.beginPath();
-    ctx.arc(0, 0, 118, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#292c2a';
-    ctx.beginPath();
-    ctx.arc(0, 0, 108, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = '#e1d7ad';
-    for (let i = 0; i <= 24; i++) {
+    ctx.arc(0,0,113,0,Math.PI*2);
+    ctx.stroke();
+    ctx.font = 'bold 15px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('VERDICT',0,59);
+    ctx.fillRect(-36,65,72,1);
+    ctx.font = 'bold 14px monospace';
+    for (let i = -30; i <= 30; i++) {
       ctx.save();
-      ctx.rotate((i - 12) * .13);
-      ctx.lineWidth = i % 4 ? 2 : 4;
-      ctx.beginPath();
-      ctx.moveTo(0, -91);
-      ctx.lineTo(0, i % 4 ? -82 : -72);
-      ctx.stroke();
+      ctx.rotate(i * .055);
+      ctx.fillRect(-1,-109,i%5?1.6:3,i%5?9:18);
+      if (i%5===0) ctx.fillText(String(Math.abs(i)),0,-72);
       ctx.restore();
     }
-    ctx.strokeStyle = '#e76c44';
-    ctx.lineWidth = 5;
-    ctx.beginPath();
-    ctx.moveTo(0, 13);
-    ctx.lineTo(32, -76);
-    ctx.stroke();
+    ctx.fillStyle='#b13722';
+    ctx.fillRect(-2,-112,5,35);
   });
-  add(group, new THREE.CircleGeometry(.165, 40), material(0xffffff, .57, .23, { map: dial }),
-    0, .49, .161, false);
-  const rim = add(group, new THREE.TorusGeometry(.170, .019, 10, 42), stock.brass, 0, .49, .164);
-  rim.receiveShadow = false;
-  const beam = group.userData.scaleBeam;
-  for (const x of [-.37, .37]) {
-    for (let i = 0; i < (x < 0 ? 3 : 2); i++) {
-      const weight = add(beam, new THREE.CylinderGeometry(.103 - i * .016, .12 - i * .016, .039, 26),
-        i % 2 ? stock.black : stock.steel, x, (x < 0 ? -.204 : -.244) + i * .039, 0);
-      weight.rotation.y = .38 * i;
-    }
+  barrel(group,0,.49,.09,.19,.132,stock.black,64);
+  barrel(group,0,.49,.149,.183,.021,stock.steel,64);
+  add(group,new THREE.CircleGeometry(.165,64),material(0xb4ac97,.73,.09,{map:dial}),0,.49,.161,false);
+  add(group,new THREE.TorusGeometry(.169,.011,10,64),stock.brass,0,.49,.168);
+  barrel(group,0,.49,.185,.019,.044,stock.iron,32);
+  fastener(group,0,.49,.208,.012);
+  for (const x of [-.37,.37]) {
+    casing(group,x,.074,.281,.141,.052,.009,.004,stock.rubber);
+    fastener(group,x*.737,.06,.28);
   }
 }
 
 function renderSpecimens(group) {
-  const metal = stock.steel;
-  for (const x of [-.37, 0, .37]) {
-    const cage = add(group, new THREE.TorusGeometry(.162, .02, 8, 40), metal, x, .29 + (x === 0 ? .24 : 0), .032);
-    cage.rotation.set(.67, .52, -.4);
-    box(group, x, .055, .169, .222, .073, .053, stock.brass);
-  }
-  for (const x of [-.51, .49]) {
-    tube(group, [[x,.035,.23],[x,.061,.30],[x * .65,.094,.19]], .013, stock.black, 9);
+  for (const x of [-.37,0,.37]) {
+    casing(group,x,.038,.222,.236,.051,.016,.004,stock.steel);
+    for (const side of [-1,1]) fastener(group,x+side*.101,.038,.232,.009);
+    for (let i=0;i<7;i++) box(group,x+(i-3)*.019,.037,.231,.007,i%3?.014:.026,.002,stock.rubber,false);
   }
 }
 
 function cameraBellows(group) {
-  const gasket = stock.black;
-  for (let i = 0; i < 7; i++) {
-    const diameter = .63 - .032 * i;
-    const sleeve = box(group, -.12, .42, -.05 + .041 * i, diameter, diameter * .88, .021, i % 2 ? stock.iron : gasket);
-    sleeve.rotation.z = -.007 * i;
+  const { steel, rubber, iron, brass } = stock;
+  for (let i = 0; i < 80; i++) {
+    const a = i*Math.PI/40;
+    box(group,-.12+.217*Math.sin(a),.42+.217*Math.cos(a),.419,.008,.011,.102,iron,false).rotation.z=-a;
   }
-  const lens = add(group, new THREE.SphereGeometry(.13, 30, 20), stock.glass, -.12, .42, .571, false);
-  lens.scale.z = .37;
-  for (let tooth = 0; tooth < 30; tooth++) {
-    const radians = tooth / 30 * Math.PI * 2;
-    const strip = box(group, -.12 + Math.cos(radians) * .204, .42 + Math.sin(radians) * .204, .461, .011, .015, .052, stock.steel, false);
-    strip.rotation.z = radians;
-  }
-  for (const x of [-.40,.37]) for (const y of [.145,.63]) fastener(group, x, y, .30);
+  for (const x of [-.441,.202]) for (const y of [.176,.608]) fastener(group,x,y,.216);
+  const lettering = screenTexture(ctx => {
+    ctx.fillStyle = '#181916';
+    ctx.fillRect(0,0,256,256);
+    ctx.translate(128,128);
+    ctx.fillStyle = '#e8dfbf';
+    ctx.font = 'bold 13px monospace';
+    ctx.textAlign = 'center';
+    const words = 'LUMEN    1:1.8    50mm    MC    No.251217    ';
+    for (const [i,ch] of [...words].entries()) {
+      ctx.save();
+      ctx.rotate(i * Math.PI * 2 / words.length - .39);
+      ctx.fillText(ch,0,-96);
+      ctx.restore();
+    }
+    for (let i=0;i<80;i++) {
+      ctx.rotate(Math.PI/40);
+      ctx.fillRect(-.7,-124,1.4,i%5?4:9);
+    }
+  });
+  add(group,new THREE.RingGeometry(.134,.209,72),material(0xf2eddd,.56,.15,{map:lettering}),-.12,.42,.587,false);
+  barrel(group,-.12,.42,.589,.135,.004,rubber,64);
+  for (const r of [.137,.148,.207]) add(group,new THREE.TorusGeometry(r,.003,6,64),r===.148?brass:iron,-.12,.42,.591);
+  const glass = material(0x163841,.087,.41,{transparent:true,depthWrite:false,opacity:.34,envMapIntensity:1.7});
+  glass.onBeforeCompile = shader => {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `
+      // The curved multicoating picks up the long ceiling softboxes as the eye moves.
+      vec3 reflection = reflect(-normalize(vViewPosition), normal);
+      vec2 uvLens = reflection.xy;
+      float strip = 1. - smoothstep(.018,.042,abs(uvLens.y - .355 - .11 * uvLens.x));
+      strip *= 1. - smoothstep(.11,.31,abs(uvLens.x+.17));
+      float ghost = 1. - smoothstep(.035,.062,length(uvLens - vec2(.17,-.13)));
+      float coating = smoothstep(.17,.67,length(uvLens));
+      outgoingLight += mix(vec3(.008,.016,.06),vec3(.11,.024,.16),coating) + strip * vec3(.87,1.2,1.14) + ghost * vec3(.05,.16,.097);
+      diffuseColor.a = .33 + strip * .27 + coating * .12;
+      #include <opaque_fragment>`);
+  };
+  const lens = add(group,new THREE.SphereGeometry(.134,48,22,0,Math.PI*2,0,Math.PI/2),glass,-.12,.42,.602,false);
+  lens.rotation.x = Math.PI/2;
+  lens.scale.y = .221;
 }
 
-export function detailSpecimen(id, group, glass) {
-  if (id === 'optics') opticalDetail(group, glass);
+export function detailSpecimen(id, group) {
+  if (id === 'optics') opticalDetail(group);
   if (id === 'motion') glove(group);
   if (id === 'research') researchPlate(group);
   if (id === 'crux') routeFrame(group);

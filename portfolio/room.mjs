@@ -7,7 +7,7 @@ import { makeServiceLight } from './service-light.mjs';
 import { makeProjectPassage } from './project-passage.mjs';
 import { makeExhibitReaction } from './exhibit-reactions.mjs';
 import { makeRoomParticles } from './room-particles.mjs';
-import { fixtures, makeDust, makeFragments, makeGlows, makeGrain, reflections, surfaceMap } from './atmosphere.mjs';
+import { fixtures, makeDust, makeFragments, makeGlows, roomSurfaces, reflections, contactShade } from './atmosphere.mjs';
 
 const clamp = THREE.MathUtils.clamp;
 const UP = new THREE.Vector3(0, 1, 0);
@@ -20,9 +20,9 @@ const SETUPS = {
     base: [-.75, 1.03, 5.55], projectorScale: 1.84, travel: 1.64,
     bench: [-.80, .59, 5.60, 4.84, 2.09],
     exhibits: [
-      ['motion', -4.68, 1.58, -2.93], ['research', -1.65, 1.58, -2.93],
+      ['motion', -4.86, 1.58, -2.93], ['research', -1.65, 1.58, -2.93],
       ['rendering', 1.61, 1.58, -2.93], ['vision', 4.64, 1.58, -2.93],
-      ['crux', -3.42, .70, -.67], ['optics', .02, .70, -.67], ['counts', 3.28, .70, -.67]
+      ['crux', -2.89, .77, -.67], ['optics', .02, .70, -.67], ['counts', 3.28, .70, -.67]
     ]
   },
   tall: {
@@ -38,17 +38,9 @@ const SETUPS = {
   }
 };
 
-function structure() {
+function structure({ wall: walls, floor }) {
   const room = new THREE.Group();
-  const dark = material(0x232528);
-  const concreteMap = makeGrain('concrete');
-  const walls = material(0x92948c, .88, 0, {
-    map: concreteMap, bumpMap: surfaceMap('wall'), bumpScale: .017, envMapIntensity: .23
-  });
-  const floorMap = makeGrain('floor');
-  const floor = material(0x6e7168, .83, 0, {
-    map: floorMap, roughnessMap: surfaceMap('floor'), envMapIntensity: .37
-  });
+  const dark = material(0x171a19);
   const casing = material(0x393e40, .69, .36);
   const redLight = material(0x8a1a0c, .45, 0, { emissive: 0xf02512, emissiveIntensity: 2.4 });
   const whiteLight = material(0x6e7a7d, .43, 0, { emissive: 0xa0b5bd, emissiveIntensity: 1.4 });
@@ -59,9 +51,10 @@ function structure() {
     for (let i = 0; i < uv.count; i++) {
       uv.setXY(i, (uv.getX(i) + col) * .54, (uv.getY(i) + row) * .50);
     }
-    for (const dx of [-.83, .83]) {
-      const tie = box(room, face.position.x + dx, face.position.y + .74, -4.503, .035, .026, .011, dark, false);
-      tie.rotation.z = .22;
+    for (const dx of [-.85, .85]) for (const dy of [-.73, .73]) {
+      const tie = new THREE.Mesh(new THREE.CircleGeometry(.030, 12), dark);
+      tie.position.set(face.position.x + dx, face.position.y + dy, -4.506);
+      room.add(tie);
     }
   }
   box(room, 0, 0, 2, 26, .2, 25, dark, false);
@@ -101,12 +94,16 @@ function structure() {
   return room;
 }
 
-function makeBench(layout) {
+function makeBench(layout, laminate) {
   const [x, y, z, width, depth] = layout.bench;
   const bench = new THREE.Group();
-  const laminate = material(0x56554d, .62, 0, { envMapIntensity: .34 });
   const cutEdge = material(0x5f5548, .84);
-  box(bench, x, y + .042, z, width, .105, depth, laminate);
+  const worktop = box(bench, x, y + .042, z, width, .105, depth, laminate);
+  const uv = worktop.geometry.attributes.uv;
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 1.8, uv.getY(i) * .86);
+  for (const side of [-1, 1]) {
+    box(bench, x, y + .095, z + side * (depth * .5 - .064), width - .14, .008, .017, stock.steel, false);
+  }
   box(bench, x, y - .03, z, width - .03, .062, depth - .038, cutEdge);
   for (const side of [-1, 1]) for (const end of [-1, 1]) {
     box(bench, x + side * (width / 2 - .22), y / 2, z + end * (depth / 2 - .19), .104, y, .11, stock.black);
@@ -178,7 +175,9 @@ function beamVolume() {
           scatter += lit * feather * grain / (1. + axial * axial * .057);
         }
         float density = min(.18, scatter * chord * (.033 + energy * .022));
-        gl_FragColor = vec4(tint, density);
+        // Fade the cone wall as the viewer crosses into the beam. Nearby dust stays visible.
+        float nearEye = smoothstep(.18,2.6,distance(worldPoint,cameraPosition));
+        gl_FragColor = vec4(tint, density * nearEye);
       }`,
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending
   });
@@ -195,16 +194,24 @@ export function mountRoom({ room, canvas, grip, reveal, links }) {
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x131514);
   scene.fog = new THREE.FogExp2(0x242a30, .037);
-  const brushed = surfaceMap('steel');
-  stock.steel.bumpMap = brushed;
-  stock.steel.bumpScale = .008;
-  stock.steel.envMapIntensity = .82;
-  stock.brass.envMapIntensity = .77;
+  const surfaces = roomSurfaces(wakeRoom);
+  for (const surface of [stock.steel, stock.brass, stock.black, stock.iron, stock.red, stock.blue]) {
+    surface.normalMap = surfaces.dents;
+    surface.normalScale.set(.4, .4);
+    surface.roughnessMap = surfaces.patina;
+  }
+  for (const surface of [stock.ivory,stock.rubber]) {
+    surface.normalMap = surfaces.dents;
+    surface.normalScale.set(.71,.71);
+  }
+  stock.steel.envMapIntensity = .89;
+  stock.brass.envMapIntensity = .95;
+  const shade = contactShade();
   scene.environment = reflections(renderer).texture;
-  scene.environmentIntensity = .48;
+  scene.environmentIntensity = .62;
   const camera = new THREE.PerspectiveCamera(42, 1, .14, 34);
   const passage = makeProjectPassage(room, camera);
-  const architecture = structure();
+  const architecture = structure(surfaces);
   scene.add(architecture);
   const service = makeServiceLight(scene);
   const breakerButton = room.querySelector('#service-breaker');
@@ -215,15 +222,21 @@ export function mountRoom({ room, canvas, grip, reveal, links }) {
   const ambient = new THREE.HemisphereLight(0xc0c4bd, 0x706257, .77);
   scene.add(ambient);
   const strip = new THREE.DirectionalLight(0xdfebe4, 1.36);
-  strip.position.set(-4.9, 6.1, 2.1);
+  strip.position.set(-5.45, 8.25, 2.8);
   strip.castShadow = true;
   strip.shadow.autoUpdate = false;
-  strip.shadow.mapSize.set(1024, 1024);
+  strip.shadow.mapSize.set(1536, 1536);
   Object.assign(strip.shadow.camera, { left: -9, right: 9, top: 7, bottom: -7, far: 25 });
   strip.shadow.bias = -.00022;
-  strip.shadow.normalBias = .027;
-  strip.shadow.radius = 2.75;
+  strip.shadow.normalBias = .014;
+  strip.shadow.radius = 3.7;
   scene.add(strip);
+  const reflected = new THREE.PointLight(0xbbd5d7, 14, 9, 2);
+  reflected.position.set(2.58, 2.92, 2.2);
+  scene.add(reflected);
+  const edgeLight = new THREE.PointLight(0xc7e2e1, 30, 10.5, 2);
+  edgeLight.position.set(.7, 4.45, .27);
+  scene.add(edgeLight);
   const kick = new THREE.PointLight(0xf33923, 27, 8.4, 2);
   kick.position.set(5.65, 3.20, -3.5);
   scene.add(kick);
@@ -238,13 +251,18 @@ export function mountRoom({ room, canvas, grip, reveal, links }) {
   scene.add(frontBounce);
 
   const projector = createProjectorModel();
-  const projectorMaterials = new Set();
+  const footing = new THREE.Vector3();
+  const projectorShade = shade(1.14, .82, .76);
+  scene.add(projectorShade);
+  const switchShade = shade(1.13, 1.11, .7);
+  scene.add(switchShade);
   projector.traverse(item => {
-    if (!item.isMesh || item.material.map || item.material.metalness < .70 || item.material.emissiveIntensity > 1) return;
-    if (projectorMaterials.has(item.material)) return;
-    projectorMaterials.add(item.material);
-    item.material.bumpMap = brushed;
-    item.material.bumpScale = .004;
+    if (!item.isMesh || item.material.map || item.material.emissiveIntensity > 1) return;
+    const paint = item.material;
+    paint.normalMap = surfaces.dents;
+    paint.normalScale.set(.32, .32);
+    paint.roughnessMap = surfaces.patina;
+    paint.roughness = Math.max(.56, paint.roughness);
   });
   batch(projector);
   scene.add(projector);
@@ -253,7 +271,7 @@ export function mountRoom({ room, canvas, grip, reveal, links }) {
   const glows = makeGlows(scene);
   const lensGlow = glows.lens;
   const workingLight = new THREE.Color(0xe7f0e4);
-  const inspectionLight = new THREE.Color(0xffc48a);
+  const inspectionLight = new THREE.Color(0xffad68);
   const whiteHaze = new THREE.Color(.66, .76, .73);
   const warmHaze = new THREE.Color(.98, .53, .27);
   const bursts = makeRoomParticles(scene);
@@ -264,7 +282,7 @@ export function mountRoom({ room, canvas, grip, reveal, links }) {
   spot.shadow.mapSize.set(1536, 1536);
   spot.shadow.camera.near = .16;
   spot.shadow.bias = -.00027;
-  spot.shadow.normalBias = .017;
+  spot.shadow.normalBias = .009;
   spot.shadow.radius = 4.25;
   scene.add(spot, spot.target);
   const dust = makeDust(scene, spot.shadow);
@@ -275,8 +293,13 @@ export function mountRoom({ room, canvas, grip, reveal, links }) {
 
   const entries = new Map([...links.keys()].map(id => {
     const entry = makeExhibit(id);
-    detailSpecimen(id, entry.work, stock.glass);
+    detailSpecimen(id, entry.work);
     batch(entry.work);
+    const broad = id === 'rendering' || id === 'optics';
+    entry.seat = shade(broad ? 1.86 : 1.64, id==='vision' ? .86 : 1.13,.75);
+    scene.add(entry.seat);
+    entry.footprint = shade(2.17, 1.67, .69);
+    scene.add(entry.footprint);
     entry.bounds = new THREE.Box3();
     entry.activation = 0;
     entry.gesture = 0;
@@ -382,6 +405,61 @@ export function mountRoom({ room, canvas, grip, reveal, links }) {
     if (!frame && !opening?.leaving && (visible || opening) && !document.hidden && available) frame = requestAnimationFrame(draw);
   }
 
+  // Holding an illuminated object gives the eye time to settle on its mechanisms.
+  // A tap still goes straight through. The inspection gesture can continue into a passage.
+  const approachEye = new THREE.Vector3(), approachTarget = new THREE.Vector3();
+  const roomEye = new THREE.Vector3(), roomLook = new THREE.Vector3();
+  let study, approach = 0, approachTime = 0;
+
+  function endStudy() {
+    if (!study) return;
+    study = null;
+    approach = 0;
+    room.classList.remove('studying');
+    if (!opening && layout) {
+      resetCamera(layout);
+      updateGrip();
+      if (selected) placeGrip(reveal,selected.bounds);
+    }
+  }
+
+  function examine(now, immediate) {
+    if (opening) return false;
+    const held = pendingClick && pendingClick.entry === selected && !pendingClick.label;
+    if (immediate) {
+      endStudy();
+      return false;
+    }
+    if (!study && held && now - pendingClick.start >= 235) {
+      study = selected;
+      pendingClick.examined = true;
+      approachTime = now - 16;
+      room.classList.add('studying');
+    }
+    if (!study) return held;
+    const forward = held && study === selected;
+    const step = clamp(now - approachTime, 0, 75);
+    approachTime = now;
+    approach = clamp(approach + (forward ? step / 645 : -step / 475), 0, 1);
+    if (!approach) {
+      endStudy();
+      return false;
+    }
+    const t = THREE.MathUtils.smootherstep(approach,0,1);
+    const tall = study.id === 'motion' || study.id === 'crux';
+    const scale = study.root.scale.x;
+    approachTarget.copy(study.root.position);
+    approachTarget.y += (tall ? .655 : .44) * scale;
+    approachTarget.z += .11 * scale;
+    const offset = study.root.position.x > 3 ? -.43 : .46;
+    const distance = Math.max(tall ? 2.51 : 2.22, 1.92 / camera.aspect);
+    approachEye.set(offset - .21 * inspection.x, .43 + inspection.y * .19, distance).multiplyScalar(scale).add(approachTarget);
+    camera.position.copy(roomEye.set(...layout.eye)).lerp(approachEye,t);
+    camera.lookAt(roomLook.set(...layout.look).lerp(approachTarget,THREE.MathUtils.smoothstep(t,0,.90)));
+    camera.updateMatrixWorld();
+    return approach < 1;
+  }
+
   function resetCamera(view) {
     camera.position.set(...view.eye);
     camera.lookAt(...view.look);
@@ -396,6 +474,7 @@ export function mountRoom({ room, canvas, grip, reveal, links }) {
     departure = 0;
     recovery = 0;
     opening = null;
+    endStudy();
     passage.restore();
     if (layout) resetCamera(layout);
     lightDirty = true;
@@ -427,7 +506,7 @@ export function mountRoom({ room, canvas, grip, reveal, links }) {
       const narrow = next === SETUPS.tall;
       kick.position.set(narrow ? 3.40 : 5.65, narrow ? 3.74 : 3.20, -3.5);
       blueSpill.position.set(narrow ? -2.78 : -4.35, narrow ? 4.59 : 4.05, -2.75);
-      bench = makeBench(next);
+      bench = makeBench(next, surfaces.laminate);
       scene.add(bench);
       if (supportRail) {
         supportRail.removeFromParent();
@@ -445,6 +524,11 @@ export function mountRoom({ room, canvas, grip, reveal, links }) {
         entry.root.scale.setScalar(next === SETUPS.tall ? .91 : 1.13);
         entry.bounds.setFromObject(entry.root).expandByScalar(.075);
         placeBracket(entry, x, y, z);
+        entry.seat.position.set(x,y+.003,z);
+        entry.seat.scale.setScalar(entry.root.scale.x);
+        entry.footprint.visible = z > -2;
+        entry.footprint.position.set(x, .109, z);
+        entry.footprint.scale.setScalar(entry.root.scale.x);
       }
       projectorBase.set(...next.base);
       projector.scale.setScalar(next.projectorScale);
@@ -461,22 +545,52 @@ export function mountRoom({ room, canvas, grip, reveal, links }) {
       strip.shadow.needsUpdate = true;
     }
     service.layout(layout === SETUPS.tall, layout.bench, camera.aspect);
+    goalPosition.x = railPosition(goalPosition.x);
+    lightDirty = true;
+    switchShade.position.copy(service.breaker.position);
+    switchShade.position.y = layout.bench[1] + .097;
+    switchShade.scale.setScalar(service.breaker.scale.x);
+    switchShade.rotation.z = service.breaker.rotation.y;
     placeGrip(breakerButton, service.hitBounds, service.breaker.matrixWorld);
     renderSize();
     wakeRoom();
   }
 
+  function railPosition(x) {
+    // Keep the body and its pickup area clear of the toggle, even at full yaw.
+    // On narrow screens the left end also needs to stay within reach.
+    const clearance = layout.projectorScale * .415 + service.breaker.scale.x * .392;
+    const right = service.breaker.position.x - clearance;
+    const left = layout === SETUPS.tall ? Math.min(projectorBase.x,.52 - camera.aspect * 2.42) : -Infinity;
+    return clamp(x, Math.max(left,projectorBase.x-layout.travel), Math.max(projectorBase.x,right));
+  }
+
   function refreshLight() {
-    projector.position.copy(position);
-    matrix.lookAt(position, liftedAim, UP);
+    const lift = Math.max(0, position.y - projectorBase.y);
+    // Seat the lowest levelling foot on the bench when the barrel tilts up.
+    matrix.lookAt(position,liftedAim,UP);
+    const axes = matrix.elements;
+    const heel = .22*axes[5] + .15*Math.abs(axes[9]) + .24*Math.abs(axes[1]);
+    footing.copy(position);
+    footing.y = layout.bench[1] + .095 + heel * layout.projectorScale + lift;
+    projector.position.copy(footing);
+    matrix.lookAt(footing, liftedAim, UP);
     projector.quaternion.setFromRotationMatrix(matrix);
     projector.rotateZ(angle);
     projector.updateMatrixWorld(true);
+    projectorShade.position.set(position.x, layout.bench[1] + .097, position.z);
+    projectorShade.rotation.z = Math.atan2(projector.matrixWorld.elements[8], projector.matrixWorld.elements[10]);
+    projectorShade.scale.setScalar(layout.projectorScale * (1 + lift));
+    projectorShade.material.opacity = .76 * Math.exp(-lift * 3.5);
+    strip.shadow.needsUpdate = true;
     source.copy(LENS).applyMatrix4(projector.matrixWorld);
     direction.subVectors(liftedAim, source).normalize();
     spot.angle = aperture;
-    spot.shadow.radius = 2.45 + aperture * 8.2;
-    spot.intensity = 610 * (.197 / aperture) ** .58;
+    spot.shadow.radius = 1.7 + aperture * 7.3;
+    // Meter against the actual throw so nearby metal retains specular detail.
+    const throwDistance = source.distanceTo(liftedAim);
+    const flux = 2.95 + THREE.MathUtils.smoothstep(-liftedAim.z, 3.2, 4.28) * 1.42;
+    spot.intensity = clamp(throwDistance * throwDistance * flux, 55, 480) * (.197 / aperture) ** .43;
     spot.position.copy(source);
     spot.target.position.copy(liftedAim);
     const depth = Math.min(14, (-4.50 - source.z) / Math.min(-.15, direction.z));
@@ -532,6 +646,7 @@ export function mountRoom({ room, canvas, grip, reveal, links }) {
     if (opening) {
       opening.progress = immediate ? 1 : passage.position(opening, now);
     }
+    const approaching = examine(now, immediate);
     const reacting = animateSpecimens(dt, immediate);
     const elapsed = lastFrame ? now - lastFrame : 16;
     if (!immediate) particleTime += Math.min(82, elapsed) * .001;
@@ -575,16 +690,20 @@ export function mountRoom({ room, canvas, grip, reveal, links }) {
     paperInLastShadow = circuit.paperInBeam;
     const power = circuit.level;
     spot.color.copy(workingLight).lerp(inspectionLight, power);
-    beam.material.uniforms.tint.value.copy(whiteHaze).lerp(warmHaze, power);
-    uniforms.tint.value.copy(beam.material.uniforms.tint.value);
+    const close = opening ? Math.max(opening.startClose, THREE.MathUtils.smoothstep(opening.progress,.25,.64)) : approach;
+    beam.material.uniforms.tint.value.copy(whiteHaze).lerp(warmHaze, power).multiplyScalar(1 - .87 * close);
+    uniforms.tint.value.copy(whiteHaze).lerp(warmHaze,power);
     lensGlow.material.color.copy(spot.color);
+    renderer.toneMappingExposure = 1.23 - .135 * close;
     glows.ceiling.forEach((light, i) => { light.material.opacity = (i ? .29 : .61) * (1 - .92 * power); });
     architecture.userData.fluorescent.emissiveIntensity = 1.4 - power * 1.32;
-    ambient.intensity = .82 - .25 * power;
-    strip.intensity = 1.36 - 1.05 * power;
-    kick.intensity = 27 + 61 * power;
+    ambient.intensity = .42 - .14 * power;
+    edgeLight.intensity = 26 - 14 * power;
+    strip.intensity = 1.6 - 1.16 * power;
+    kick.intensity = 45 + 59 * power;
     blueSpill.intensity = 26 - 16 * power;
-    frontBounce.intensity = 33 - 10 * power;
+    frontBounce.intensity = 38 - 15 * power;
+    reflected.intensity = 14 - 9 * power;
     bounce.intensity = 5.5 + 7.5 * power;
     driftFragments(particleTime, source, direction);
     renderer.render(scene, camera);
@@ -594,7 +713,7 @@ export function mountRoom({ room, canvas, grip, reveal, links }) {
       departure ||= requestAnimationFrame(() => finishOpening(immediate));
       return;
     }
-    if (!immediate && (moving || rolling || reacting || focusing || circuit.settling)) schedule();
+    if (!immediate && (moving || rolling || reacting || approaching || focusing || circuit.settling)) schedule();
     else if (!immediate && (circuit.paperFlying || now - lastInput < 5200) && !dustTimer) {
       dustTimer = setTimeout(() => {
         dustTimer = 0;
@@ -631,7 +750,7 @@ export function mountRoom({ room, canvas, grip, reveal, links }) {
       entry.reaction.update(response);
 
       // The rigs stay bolted down. Only the objects and their mechanisms respond.
-      const lift = entry.id === 'rendering' ? entry.activation * .046 : 0;
+      const lift = entry.id === 'rendering' ? entry.activation * .024 : 0;
       const yaw = entry.activation * response.x * (entry.id === 'optics' ? .28 : .11);
       const pitch = entry.activation * response.y * .08;
       const orient = entry.work.rotation;
@@ -642,7 +761,9 @@ export function mountRoom({ room, canvas, grip, reveal, links }) {
         orient.set(THREE.MathUtils.lerp(orient.x, pitch, pivot), THREE.MathUtils.lerp(orient.y, yaw, pivot), 0);
         spot.shadow.needsUpdate = true;
       }
-      if (entry.id === 'counts' && Math.abs(gap) > .004) spot.shadow.needsUpdate = true;
+      if (entry.activation !== previous || Math.abs(gap) > .004 || error > .003) {
+        spot.shadow.needsUpdate = strip.shadow.needsUpdate = true;
+      }
       if (entry.activation !== target || Math.abs(gap) > .004 || error > .003) animating = true;
     }
     return animating;
@@ -786,7 +907,15 @@ export function mountRoom({ room, canvas, grip, reveal, links }) {
   }
 
   function placeBracket(entry, x, y, z) {
-    if (!entry.bracket && z < -2) {
+    if (z > -2) {
+      if (!entry.support) entry.support = box(scene, x, 0, z, 1,1,.65,stock.iron);
+      const height = y - entry.root.scale.x * .59 - .107;
+      entry.support.visible = height > 0;
+      entry.support.scale.set(.98 * entry.root.scale.x, Math.max(.001,height), entry.root.scale.x);
+      entry.support.position.set(x, .107 + height/2,z);
+      return;
+    }
+    if (!entry.bracket) {
       entry.bracket = new THREE.Group();
       box(entry.bracket, 0, -.12, -.27, .83, .13, 1.81, stock.steel);
       box(entry.bracket, 0, -.18, -1.06, .96, .63, .13, stock.iron);
@@ -813,6 +942,8 @@ export function mountRoom({ room, canvas, grip, reveal, links }) {
     if (!entry || opening) return;
     entry.side = side || 1;
     opening = passage.begin(entry, performance.now());
+    opening.startClose = approach;
+    endStudy();
     opening.startGesture = Math.min(entry.gesture, .78);
     if (!stillsOnly()) {
       passage.cover();
@@ -864,8 +995,9 @@ export function mountRoom({ room, canvas, grip, reveal, links }) {
   }
 
   room.addEventListener('pointerdown', event => {
-    if (!available || opening || event.button !== 0 || !inScene(event.target)) return;
+    if (!available || opening || pendingClick || event.button !== 0 || !inScene(event.target)) return;
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    if (study) endStudy();
     if (grab) {
       if (event.pointerType === 'touch' && !pinch && grab.id !== event.pointerId) {
         pinch = { id: event.pointerId, x: event.clientX, y: event.clientY,
@@ -905,10 +1037,13 @@ export function mountRoom({ room, canvas, grip, reveal, links }) {
       canvas.classList.remove('over-object');
     } else if (onExhibit) {
       if (!selected || opening || pendingClick) return;
-      const label = reveal.contains(event.target);
+      // Native link drags would cancel pointer capture during the instrument gesture.
+      event.preventDefault();
+      const label = reveal.firstElementChild.contains(event.target);
       const box = reveal.getBoundingClientRect();
       const side = event.clientX < box.left + box.width * .5 ? -1 : 1;
-      pendingClick = { id: event.pointerId, x: event.clientX, y: event.clientY, entry: selected, label, side };
+      pendingClick = { id: event.pointerId, x: event.clientX, y: event.clientY, entry: selected, label, side, start: performance.now(), hit: reveal.contains(event.target) };
+      wakeRoom();
       canvas.setPointerCapture(event.pointerId);
     }
   });
@@ -981,9 +1116,9 @@ export function mountRoom({ room, canvas, grip, reveal, links }) {
     grab.moved = true;
     steered = true;
 
-    // The hand carries the chassis across the bench. The same grip turns the lens toward the wall.
+    // Continue the aim past either end of the rail.
     if (atDepth(grab.startZ, pickLocation)) {
-      goalPosition.x = clamp(pickLocation.x + grab.offsetX, projectorBase.x - layout.travel, projectorBase.x + layout.travel);
+      goalPosition.x = railPosition(pickLocation.x + grab.offsetX);
       goalPosition.y = projectorBase.y + clamp(.105 - dy / room.clientHeight * .57, .074, .32);
       goalPosition.z = clamp(grab.startZ + dy / room.clientHeight * .64, projectorBase.z - .60, projectorBase.z + .53);
     }
@@ -1044,13 +1179,16 @@ export function mountRoom({ room, canvas, grip, reveal, links }) {
         const moved = Math.hypot(event.clientX - press.x, event.clientY - press.y);
         ray(event);
         if (press.progress >= 1 ||
-            (!press.moved && moved < 10 && (press.label || overSelected()))) startOpening(press.entry, press.side);
+            (!press.examined && !press.moved && moved < 10 && (press.hit || overSelected()))) startOpening(press.entry, press.side);
       }
       wakeRoom();
     }
     if (canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id);
   }
 
+  room.addEventListener('contextmenu',event => {
+    if (pendingClick && inScene(event.target)) event.preventDefault();
+  });
   window.addEventListener('pointerup', event => finishPointer(event, true));
   window.addEventListener('pointercancel', event => finishPointer(event, false));
   canvas.addEventListener('lostpointercapture', event => finishPointer(event, false));
@@ -1074,7 +1212,9 @@ export function mountRoom({ room, canvas, grip, reveal, links }) {
     if (event.detail === 0) startOpening(selected, selected?.side);
   });
   window.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && opening) cancelEntry();
+    if (event.key !== 'Escape') return;
+    if (pendingClick) finishPointer({ pointerId: pendingClick.id }, false);
+    if (opening) cancelEntry();
   });
   window.addEventListener('pageshow', event => {
     if (event.persisted) cancelEntry();

@@ -202,10 +202,11 @@ export function createProjectorModel() {
     fanImpeller.add(blade);
   }
 
-  // Side cooling louver slats
-  for (let i = 0; i < 13; i++)
-    box([0.009, 0.13, 0.28], [0.337, 0.015, -0.04 + i * 0.001], dark).position.z =
-      -0.155 + i * 0.026;
+  for (const side of [-1,1]) {
+    box([.004,.127,.334],[side*.331,.014,-.017],dark);
+    for (let i=0;i<18;i++)
+      box([.016,.127,.008],[side*.338,.015,-.171+i*.018],housing).rotation.y=side*.28;
+  }
 
   // Rotary 24-slot 35mm Slide Carousel Tray on top deck
   const carouselTray = new THREE.Group();
@@ -241,17 +242,39 @@ export function createProjectorModel() {
     }
   }
 
-  const capTex = registerOwnedTexture(
-    root,
-    labelTexture('CAROUSEL // 80', '35MM OPTICAL TRAY', '#cdcbb6', '#1f2821'),
-  );
-  const trayHub = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.074, 0.066, 24), metal);
-  trayHub.position.y = 0.006;
+  const plate = document.createElement('canvas');
+  plate.width = plate.height = 512;
+  const pen = plate.getContext('2d')!;
+  pen.fillStyle = '#252923';
+  pen.fillRect(0,0,512,512);
+  pen.translate(256,256);
+  pen.fillStyle = '#ece1bc';
+  pen.textAlign = 'center';
+  pen.font='bold 32px monospace';
+  for (let i=0;i<24;i++) {
+    pen.fillText(String(i+1),0,-202);
+    pen.fillRect(-2,-248,4,14);
+    pen.rotate(Math.PI/12);
+  }
+  pen.fillStyle = '#bdb49a';
+  pen.beginPath();
+  pen.arc(0,0,153,0,Math.PI*2);
+  pen.fill();
+  pen.fillStyle='#292b28';
+  pen.font='bold 47px Arial';
+  pen.fillText('LUMEN',0,1);
+  pen.font='bold 23px monospace';
+  pen.fillText('24   /   35 MM',0,48);
+  const capTex = new THREE.CanvasTexture(plate);
+  capTex.colorSpace = THREE.SRGBColorSpace;
+  registerOwnedTexture(root,capTex);
+  const trayHub = new THREE.Mesh(new THREE.CylinderGeometry(.103,.107,.066,48),metal);
+  trayHub.position.y=.006;
   trayHub.layers.enable(1);
   carouselTray.add(trayHub);
   const trayLabel = new THREE.Mesh(
-    new THREE.CircleGeometry(0.062, 24),
-    new THREE.MeshStandardMaterial({ map: capTex ?? null, roughness: 0.85 }),
+    new THREE.CircleGeometry(.101,48),
+    new THREE.MeshStandardMaterial({map:capTex,roughness:.76}),
   );
   trayLabel.rotation.x = -Math.PI / 2;
   trayLabel.position.y = 0.04;
@@ -278,16 +301,64 @@ export function createProjectorModel() {
     box([.033, .005, .006], [x, .190, .168], metal);
   }
 
+  // Recessed cooling grille, enamel trim and the captive screws in the back casting.
+  const ventHeat = new THREE.MeshStandardMaterial({
+    color: 0x2b1511, roughness: .72, emissive: 0xcc4620, emissiveIntensity: .74
+  });
+  box([.312,.098,.009],[-.015,-.069,.242],dark);
+  for (let slot=0;slot<5;slot++) {
+    const y = -.109+slot*.019;
+    box([.286,.004,.003],[-.015,y,.248],ventHeat);
+    box([.301,.007,.012],[-.015,y+.006,.252],housing).rotation.x = .33;
+  }
+  for (const x of [-.141,-.027,.107]) box([.008,.095,.008],[x,-.069,.254],dark);
+  for (const x of [-.298,.298]) for (const y of [-.117,.066]) {
+    const screw = new THREE.Mesh(new THREE.CylinderGeometry(.011,.013,.006,16),metal);
+    screw.position.set(x,y,.242);
+    screw.rotation.x = Math.PI/2;
+    root.add(screw);
+    box([.016,.003,.001],[x,y,.246],dark).rotation.z=x*4+y*8;
+  }
+  for (const [z, radius, depth, paint] of [[.242,.059,.009,dark],[.25,.045,.014,metal],
+    [.264,.041,.016,dark],[.276,.036,.01,housing]] as const) {
+    const knob = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, depth,32),paint);
+    knob.position.set(.224,-.048,z);
+    knob.rotation.x=Math.PI/2;
+    knob.castShadow=knob.receiveShadow=true;
+    root.add(knob);
+  }
+  for (let i=-7; i<=7; i++) {
+    const a=i*.3;
+    box([.003,i%2===0?.013:.007,.002],[.224+Math.sin(a)*.065,-.048+Math.cos(a)*.065,.241],slideMount).rotation.z=-a;
+  }
+  box([.005,.025,.002],[.233,-.03,.282],slideMount).rotation.z=-.46;
+  for (const side of [-1,1]) {
+    for (let i=0;i<9;i++) {
+      box([.058,.003,.01],[side*.258,.168,-.181+i*.023],dark);
+      box([.055,.003,.003],[side*.258,.170,-.174+i*.023],metal);
+    }
+    const band = new THREE.Mesh(new THREE.CylinderGeometry(.027,.027,.018,24),brass);
+    band.rotation.z=Math.PI/2;
+    band.position.copy(sleevePath.getPointAt(side===1?.972:.028));
+    root.add(band);
+  }
+  for (let i=1;i<19;i++) {
+    const ridge = new THREE.Mesh(new THREE.TorusGeometry(.023,.0017,5,14),dark);
+    ridge.position.copy(sleevePath.getPointAt(i/19));
+    ridge.quaternion.setFromUnitVectors(new THREE.Vector3(0,0,1),sleevePath.getTangentAt(i/19));
+    root.add(ridge);
+  }
+  box([.287,.077,.012],[-.04,.044,.242],metal);
   // Rear instrument plate, serial badge, power rocker switch, status LED, IEC inlet
-  const badgeTex = registerOwnedTexture(root, labelTexture('LUMEN / 01', 'OPTICAL INSTRUMENTS'));
+  const badgeTex = registerOwnedTexture(root, labelTexture('LUMEN   24', 'OPTICAL INSTRUMENTS    No. 0208'));
   const badge = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.25, 0.064),
+    new THREE.PlaneGeometry(0.272, 0.068),
     new THREE.MeshStandardMaterial({
       map: badgeTex ?? null,
       roughness: 0.9,
     }),
   );
-  badge.position.set(-0.04, 0.045, 0.242);
+  badge.position.set(-0.04, 0.045, 0.249);
   root.add(badge);
 
   box([0.046, 0.058, 0.012], [0.185, 0.088, 0.243], metal);
@@ -300,7 +371,8 @@ export function createProjectorModel() {
   indicator.position.set(0.25, 0.09, 0.245);
   root.add(indicator);
 
-  box([0.075, 0.048, 0.012], [-0.22, -0.075, 0.243], dark);
+  box([0.075, 0.048, 0.012], [-0.232, -0.075, 0.243], dark);
+  for (const x of [-.249,-.231,-.213]) box([.005,.016,.004],[x,-.075,.25],brass);
 
   const parts: ProjectorParts = {
     carouselTray,

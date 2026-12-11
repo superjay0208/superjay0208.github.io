@@ -6,7 +6,7 @@ const config = {
   optics:    { duration: 980, anchor: [.08, .48, -.04], arc: [-.19, .09, .12] },
   motion:    { duration: 920, anchor: [.26, .73, .33], arc: [.23, .28, -.12] },
   research:  { duration: 1070, anchor: [-.10, .48, .35], arc: [-.13, .04, .035] },
-  crux:      { duration: 1030, anchor: [-.21, 1.04, .32], arc: [-.24, -.53, .15] },
+  crux:      { duration: 1030, anchor: [-.21, 1.04, .01], arc: [-.24, -.53, .15] },
   counts:    { duration: 920, anchor: [.02, .50, .19], arc: [.40, -.11, -.23] },
   rendering: { duration: 1020, anchor: [.02, .51, .15], arc: [.37, .19, -.11] },
   vision:    { duration: 900, anchor: [-.12, .43, .61], arc: [0, .015, 0] }
@@ -242,23 +242,24 @@ export function makeProjectPassage(room, camera) {
       const initialLook = camera.getWorldDirection(new THREE.Vector3())
         .multiplyScalar(from.distanceTo(point)).add(from);
       const control = from.clone().lerp(end, .52);
-      control.x += x * 2.9;
-      control.y += y * 1.75;
+      const arc = Math.min(1, from.distanceTo(point) / 8);
+      control.x += x * 2.1 * arc;
+      control.y += y * 1.52 * arc;
       return { treatment, entry, lastFrame: start, elapsed: 0, from, end, control, point: point.clone(), initialLook, fov: camera.fov };
     },
     position(passage, now) {
       passage.elapsed += THREE.MathUtils.clamp(now - passage.lastFrame, 0, 85);
       passage.lastFrame = now;
-      const p = Math.min(1, passage.elapsed / passage.treatment.duration);
-      const travel = smooth(p, .06, .96);
+      const p = Math.min(1, passage.elapsed / (passage.treatment.duration + 175));
+      const travel = smooth(p, .014, .80);
       const inverse = 1 - travel;
       eye.copy(passage.from).multiplyScalar(inverse * inverse)
         .addScaledVector(passage.control, 2 * inverse * travel)
         .addScaledVector(passage.end, travel * travel);
-      look.copy(passage.initialLook).lerp(passage.point, smooth(p, .02, .65));
+      look.copy(passage.initialLook).lerp(passage.point, smooth(p, .02, .49));
       camera.position.copy(eye);
       camera.lookAt(look);
-      camera.rotateZ(passage.treatment.arc[2] * Math.sin(travel * Math.PI * .86) * (passage.entry.side ?? 1));
+      camera.rotateZ(passage.treatment.arc[2] * .63 * Math.sin(travel * Math.PI * .86) * (passage.entry.side ?? 1));
       camera.fov = passage.fov - 6 * smooth(p, .13, .70);
       camera.updateProjectionMatrix();
       camera.updateMatrixWorld();
@@ -295,7 +296,7 @@ export function makeProjectPassage(room, camera) {
       const portrait = width <= 800;
       ctx.translate(isResearch ? mix(x, width * (portrait ? .5 : .717), closing) : x,
         isResearch ? mix(y, height * (portrait ? .80 : .45), closing) : y);
-      ctx.globalAlpha = smooth(p, .24, .64) * (isResearch ? 1 : 1 - .31 * smooth(p, .79, 1));
+      ctx.globalAlpha = smooth(p, .57, .82) * (isResearch ? 1 : 1 - .31 * smooth(p, .79, 1));
       let direction = -1.18;
       const spectrumEnd = passage.entry.reaction.spectrumEnd;
       if (spectrumEnd) {
@@ -304,9 +305,9 @@ export function makeProjectPassage(room, camera) {
         const dy = (projected.y - eye.y) * bounds.height;
         if (Math.hypot(dx,dy) > 1) direction = Math.atan2(dy,dx);
       }
-      effects[passage.entry.id](ctx,p,span,passage.entry.side ?? 1,direction,width,height);
+      effects[passage.entry.id](ctx,smooth(p,.47,1),span,passage.entry.side ?? 1,direction,width,height);
       ctx.restore();
-      ctx.globalAlpha = isResearch ? 0 : smooth(p,.78,.985);
+      ctx.globalAlpha = isResearch ? 0 : smooth(p,.86,.992);
       ctx.fillStyle = DARK;
       ctx.fillRect(0,0,width,height);
       ctx.globalAlpha = 1;
