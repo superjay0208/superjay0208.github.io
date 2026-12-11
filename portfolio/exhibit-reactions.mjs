@@ -82,9 +82,8 @@ function prism(entry, local, room) {
     return { shaft, wall, wave };
   });
   return {
-    gesture: axis('x', 52),
     spectrumEnd,
-    update({ power, x, progress, source }) {
+    update({ power, x, progress, source, tilt }) {
       receivers.visible = power > .007;
       if (!receivers.visible) return;
       entry.work.localToWorld(at.set(.08, .48, -.04));
@@ -97,7 +96,7 @@ function prism(entry, local, room) {
         const index = 1.49 + .0074 / (wave * .001) ** 2;
         const spread = (index - 1.515) * separation;
         end.set(at.x + (azimuth * .35 + .065 + x * .24 + spread) * distance,
-          at.y + (.30 + x * .060 + spread * .63) * distance, -4.496);
+          at.y + (.30 + x * .060 + spread * .63 - .24 * tilt) * distance, -4.496);
         wall.position.copy(end);
         if (wave === 541) spectrumEnd.copy(end);
         wall.material.opacity = power * (.69 + progress * .22);
@@ -122,7 +121,6 @@ function hand(entry, local) {
   });
   const pivots = entry.work.userData.fingers;
   return {
-    gesture: axis('close', 52),
     update({ power, time, progress, x }) {
       const travel = (time * 2.2 + .35 + x + progress * 2) % 4;
       for (const [i, ring] of rings.entries()) {
@@ -146,7 +144,6 @@ function imagePlates(entry, local) {
   screen.mesh.material.opacity = 0;
   let lastStep = -1;
   return {
-    gesture: axis('x', 47),
     update({ power, progress, x }) {
       const step = Math.min(detailLevels.length - 1, Math.floor((.24 + .76 * progress + x * .12) * detailLevels.length));
       const index = Math.max(0, step);
@@ -178,7 +175,6 @@ function climbing(entry, local) {
   pin.position.set(...knots[knots.length-1]);
   local.add(pin);
   return {
-    gesture: axis('up', 55),
     update({ power, time, y, progress }) {
       const travel = limit(.10 + progress * .88 + Math.max(0, y) * .11 + .045 * Math.sin(time * 4), .02, .99);
       line.getPointAt(travel, bead.position);
@@ -191,6 +187,11 @@ function climbing(entry, local) {
 
 function verdict(entry, local) {
   const assembly = entry.work.userData.scaleBeam;
+  const level = new THREE.Quaternion();
+  const gravity = new THREE.Quaternion();
+  const swivel = new THREE.Vector3(0,1,0);
+  const lag = new THREE.Quaternion();
+  const hinge = new THREE.Vector3(1,0,0);
   const markers = [-.37,.37].map((x,index) =>
     plane(local, .12, .035, lightSurface(index ? 0xcd512b : 0x7feac0), x, .075, .291));
   const needle = box(local, 0, 0, 0, .007, .179, .005, material(0x8a2316,.54,.12), false);
@@ -201,12 +202,21 @@ function verdict(entry, local) {
   pivot.add(needle);
   needle.position.set(0, .04, .007);
   return {
-    gesture: axis('x', 43),
-    update({ power, x, side, progress, lastSide }) {
-      const bias = x || lastSide * progress * .82;
+    update({ power, x, side, progress, lastSide, inHand, speed }) {
+      const bias = inHand ? x * .67 + limit(speed * .018,-.12,.12) : x || lastSide * progress * .82;
       const angle = power * limit(bias, -.85, .85) * -.48;
       assembly.rotation.z = angle;
-      for (const tray of entry.work.userData.trays) tray.rotation.z = -angle;
+      // Remove both the beam tilt and frame tilt from the suspended pans.
+      // The outer weight lags in the opposite direction to its partner.
+      gravity.copy(assembly.quaternion).invert();
+      if (inHand) {
+        level.copy(entry.work.quaternion).invert();
+        gravity.multiply(level).multiply(level.setFromAxisAngle(swivel,entry.handling.angle));
+      }
+      for (const tray of entry.work.userData.trays) {
+        const deflection = limit(speed * .018, -.1, .1) * Math.sign(tray.position.x);
+        tray.quaternion.copy(gravity).multiply(lag.setFromAxisAngle(hinge,deflection));
+      }
       pivot.rotation.z = angle * 2.65;
       needle.material.emissive.setRGB(power*.24,power*.016,.002);
       markers[0].material.opacity = power * (side < 0 ? .92 : .16);
@@ -243,7 +253,6 @@ function shaders(entry, local) {
     return ring;
   });
   return {
-    gesture: axis('x', 57),
     update({ power, x, time, progress }) {
       const phase = limit(.45 + x * .35 + progress * .46, .05, .98);
       for (const [index, ring] of scanned.entries()) {
@@ -284,8 +293,7 @@ function camera(entry, local, room) {
   const point = new THREE.Vector3();
   let sharpness = -1;
   return {
-    gesture: axis('y', 52),
-    update({ power, progress, y }) {
+    update({ power, progress, y, x, inHand }) {
       const focusAmount = limit(.30 + progress * .65 + y * .19, .1, 1);
       rim.material.opacity = power * (.23 + focusAmount * .38);
       for (const { panel, angle } of iris) {
@@ -296,9 +304,10 @@ function camera(entry, local, room) {
         panel.scale.setScalar(1 - offset * 7);
       }
       entry.work.getWorldPosition(point);
-      image.mesh.position.x = point.x + .59;
-      image.mesh.position.y = point.y + 1.13;
-      image.mesh.material.opacity = power * (.28 + progress * .48);
+      const alignment = inHand ? Math.max(0,Math.cos(entry.handling.angle) * Math.cos(entry.handling.tilt)) : 1;
+      image.mesh.position.x = point.x + .59 + x * .95;
+      image.mesh.position.y = point.y + 1.13 + y * .76;
+      image.mesh.material.opacity = power * (.28 + progress * .48) * alignment;
       const level = Math.round(focusAmount * 13);
       if (level === sharpness || power < .01) return;
       sharpness = level;
@@ -324,16 +333,6 @@ function camera(entry, local, room) {
         ctx.globalCompositeOperation = 'source-over';
       });
     }
-  };
-}
-
-function axis(kind, distance) {
-  return function gesture(dx, dy) {
-    const value = kind === 'x' ? Math.abs(dx)
-      : kind === 'y' ? Math.abs(dy)
-        : kind === 'up' ? Math.max(0, -dy)
-          : Math.hypot(dx, dy);
-    return limit(value / distance, 0, 1);
   };
 }
 

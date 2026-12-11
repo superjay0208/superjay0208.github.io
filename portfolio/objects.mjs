@@ -68,6 +68,45 @@ function climbingBoard(group, width, height, z, slope, holds) {
   panel.rotation.x = slope;
   group.add(panel);
   casing(panel, 0, 0, -.048, width, height, .096, .018, stock.iron);
+  const back = new THREE.Group();
+  back.position.z = -.097;
+  back.rotation.y = Math.PI;
+  panel.add(back);
+  const { steel, brass, rubber, black, red } = stock;
+  for (const side of [-1,1]) {
+    const rail = side * (width/2 - .086);
+    casing(back,rail,0,.013,.053,height-.072,.036,.008,steel);
+    for (let i=-2;i<=2;i++) screw(back,rail,i*height*.205,.032,.013);
+    casing(back,0,side*(height/2-.082),.011,width-.18,.038,.023,.006,black);
+  }
+  const wired = slope===0;
+  if (wired) {
+    casing(back,0,-.093,.037,.31,.373,.076,.017,black);
+    casing(back,0,-.093,.078,.293,.354,.028,.012,steel);
+    for(const x of [-.123,.123]) for(const y of [-.24,.054]) screw(back,x,y,.093,.01);
+    for(let i=0;i<8;i++) box(back,0,-.029-i*.022,.094,.191,.009,.004,rubber,false);
+    casing(back,0,.026,.096,.141,.036,.011,.004,red);
+  } else {
+    for(const side of [-1,1]) {
+      const brace = casing(back,0,0,side>0?.043:.022,.046,1.17,.02,.007,steel);
+      brace.rotation.z=side*.795;
+    }
+    barrel(back,0,0,.06,.049,.019,brass,28);
+    screw(back,0,0,.071,.026);
+  }
+  for(const [i,[x,worldY]] of holds.entries()) {
+    const y = worldY-panel.position.y;
+    barrel(back,-x,y,.009,.057,.019,steel,24);
+    barrel(back,-x,y,.028,.039,.022,brass,6);
+    screw(back,-x,y,.043,.021);
+    if (wired) {
+      const side = Math.sign(-x);
+      const j = i<2?-.184:.006;
+      tube(back,[[-x,y,.044],[side*.355,y,.082],[side*.356,j-.047,.072],[side*.242,j,.043],[side*.157,j,.043]],
+        .011,i%2?red:rubber,18);
+      casing(back,side*.156,j,.043,.048,.052,.049,.011,brass);
+    }
+  }
   const face = stock.black.clone();
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = 512;
@@ -269,7 +308,15 @@ function objects() {
       // Retain prism-local coordinates for refraction and draw it after its alignment mark.
       prism.userData.articulated = true;
       prism.renderOrder = 1;
-      box(mount, 0, -.027, -.186, .96, .104, .032, iron);
+      casing(mount,0,-.027,-.186,.96,.104,.032,.005,iron);
+      const rule = new THREE.Group();
+      rule.position.set(0,-.027,-.203);
+      rule.rotation.y=Math.PI;
+      mount.add(rule);
+      casing(rule,0,0,0,.816,.065,.008,.003,brass);
+      for(let i=-25;i<=25;i++) box(rule,i*.0155,.006,.005,.003,i%5?.017:.038,.002,black,false);
+      for(const x of [-.438,.438]) screw(rule,x,0,0,.015);
+      for(const x of [-.27,.24]) casing(mount,x,-.166,-.18,.032,.208,.041,.007,steel);
       box(mount, 0, .010, -.165, .94, .015, .006, brass, false);
       for (const x of [-.27, .24]) {
         box(mount, x, -.249, .107, .103, .070, .31, steel);
@@ -287,7 +334,7 @@ function objects() {
         ring(lens, 0, 0, z, r, t, m);
       }
       turned(lens, [[.202,-.083],[.202,0],[.167,0],[.167,-.083]], 0,0,0,black).rotation.x = Math.PI / 2;
-      const filter = material(0x78958a,.09,.32,{transparent:true,opacity:.29,envMapIntensity:1.6});
+      const filter = material(0x78958a,.09,.32,{transparent:true,opacity:.29,envMapIntensity:1.6,side:THREE.DoubleSide,depthWrite:false});
       mesh(lens,new THREE.CircleGeometry(.168,48),0,0,.009,filter,false);
       cylinder(group, -.395, .14, .18, .03, .17, brass);
       cylinder(group, -.395, .106, .18, .062,.033,steel);

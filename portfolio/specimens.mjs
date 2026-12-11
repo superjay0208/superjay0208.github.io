@@ -37,6 +37,192 @@ function traceGraph(ctx) {
   }
 }
 
+// Small service details become visible when the instrument turns away from its working face.
+function reverse(parent, x, y, z) {
+  const rear = new THREE.Group();
+  rear.rotation.y = Math.PI;
+  rear.position.set(x,y,z);
+  parent.add(rear);
+  return rear;
+}
+
+// A small tile of pebbled leather. The rough ridges break up the reflection
+// of the strip lights, especially at grazing angles across the film door.
+function leatherNormal() {
+  const width = 384, height = 192;
+  const data = new Uint8Array(width * height * 4);
+  const relief = new Float32Array(width * height);
+  let seed = 3153;
+  const random = () => ((seed = Math.imul(seed,1664525) + 1013904223 >>> 0) / 4294967296);
+  const cell = 6, cols = width/cell, rows = height/cell;
+  const centers = Array.from({length: cols*rows}, () => [random(),random()]);
+  for (let y=0; y<height; y++) for (let x=0; x<width; x++) {
+    const u=x/cell, v=y/cell;
+    let nearest=4, next=4;
+    for (let j=Math.floor(v)-1; j<=Math.floor(v)+1; j++) {
+      for (let i=Math.floor(u)-1; i<=Math.floor(u)+1; i++) {
+        const c=centers[((j+rows)%rows)*cols + (i+cols)%cols];
+        const d=(u-i-c[0])**2 + (v-j-c[1])**2;
+        if (d<nearest) { next=nearest; nearest=d; }
+        else next=Math.min(d,next);
+      }
+    }
+    relief[y*width+x]=Math.min(.45,Math.sqrt(next)-Math.sqrt(nearest)) + .16*random();
+  }
+  for (let i=0; i<relief.length; i++) {
+    const dx=relief[(i+1)%relief.length]-relief[i];
+    const dy=relief[(i+width)%relief.length]-relief[i];
+    const scale=127/Math.hypot(dx,dy,1);
+    data[i*4]=128-dx*scale;
+    data[i*4+1]=128-dy*scale;
+    data[i*4+2]=128+scale;
+    data[i*4+3]=255;
+  }
+  const map = new THREE.DataTexture(data,width,height);
+  map.generateMipmaps=true;
+  map.magFilter=THREE.LinearFilter;
+  map.minFilter=THREE.LinearMipmapLinearFilter;
+  map.needsUpdate=true;
+  return map;
+}
+
+function cameraBack(group) {
+  const { steel, black, iron, brass, rubber, glass } = stock;
+  const rear = reverse(group,0,.34,-.207);
+  const hide = rubber.clone();
+  hide.normalMap = leatherNormal();
+  hide.normalScale.set(.94,.94);
+  hide.roughness = .52;
+  hide.color.set(0x282725);
+  // Pebbled leather wrap, a sprung hinge and a milled catch.
+  casing(rear,0,0,.007,.971,.396,.035,.016,rubber);
+  casing(rear,0,0,.028,.852,.361,.017,.008,hide);
+  for (let i=-2; i<=2; i++) {
+    add(rear,new THREE.CylinderGeometry(.017,.017,.071,18),i%2?steel:black,-.461,.073*i,.021);
+  }
+  casing(rear,.454,0,.032,.049,.19,.039,.011,iron);
+  for (let i=-3;i<=3;i++) box(rear,.454,i*.018,.053,.032,.008,.005,steel,false);
+
+  // A retained end flap from a roll of film sits in the memo clip.
+  casing(rear,-.013,.002,.043,.278,.249,.014,.005,steel);
+  const film = screenTexture(ctx => {
+    ctx.fillStyle = '#c3ad78';
+    ctx.fillRect(0,0,256,256);
+    ctx.fillStyle = '#833428';
+    ctx.fillRect(0,20,256,50);
+    ctx.fillStyle = '#fae9bf';
+    ctx.font = 'bold 30px Arial';
+    ctx.fillText('LUMEN',24,56);
+    ctx.fillStyle='#292724';
+    ctx.font='bold 94px Arial';
+    ctx.fillText('400',24,162);
+    ctx.font='bold 20px monospace';
+    ctx.fillText('135   /   36 EXP',25,197);
+    for (let i=0;i<22;i++) ctx.fillRect(23+i*9,211,2+(i*17)%6,22);
+  });
+  interfacePlate(rear,film,-.013,.013,.052,.239,.238).rotation.z=-.032;
+  for (const side of [-1,1]) {
+    casing(rear,-.013+side*.131,0,.055,.021,.246,.017,.005,black);
+    for(const y of [-.158,.158]) fastener(rear,side*.39,y,.038,.012);
+  }
+  casing(rear,-.013,-.112,.054,.271,.032,.021,.006,black);
+  casing(rear,-.3,.044,.037,.083,.183,.016,.006,steel);
+  casing(rear,-.3,.044,.047,.063,.156,.011,.004,rubber);
+  casing(rear,-.3,.065,.056,.052,.061,.007,.003,brass);
+  for (let i=0;i<4;i++) box(rear,-.3,.006+.017*i,.06,.04,.004,.002,iron,false);
+
+  // Eyecup, coated finder glass and strap lugs.
+  casing(rear,.12,.368,0,.263,.146,.085,.029,black);
+  casing(rear,.12,.368,.049,.245,.126,.052,.022,rubber);
+  casing(rear,.12,.368,.076,.176,.083,.009,.004,steel);
+  casing(rear,.12,.368,.082,.155,.069,.006,.002,glass);
+  for(const side of [-1,1]) {
+    const x=side*.532;
+    casing(group,x,.574,0,.04,.075,.092,.016,steel);
+    const loop = add(group,new THREE.TorusGeometry(.044,.007,7,28),steel,side*.556,.536,0);
+    loop.rotation.y=side*1.34;
+    casing(group,x,.367,0,.008,.242,.191,.004,rubber);
+    for(let i=-4;i<=4;i++) box(group,side*.538,.368,i*.019,.006,.218,.007,black,false);
+  }
+  for(const x of [-.395,.339]) {
+    const scale = screenTexture(ctx => {
+      ctx.fillStyle='#22231e';
+      ctx.fillRect(0,0,256,256);
+      ctx.translate(128,128);
+      ctx.fillStyle='#d0cabc';
+      ctx.font='bold 21px monospace';
+      ctx.textAlign='center';
+      for (const n of ['B','1','2','4','8','15','30','60','125','250','500','1K']) {
+        ctx.fillText(n,0,-80);
+        ctx.fillRect(-2,-122,4,15);
+        ctx.rotate(Math.PI/6);
+      }
+    });
+    add(group,new THREE.CircleGeometry(.075,40),material(0xd8d4c4,.64,.12,{map:scale}),x,.783,0,false).rotation.x=-Math.PI/2;
+    add(group,new THREE.CylinderGeometry(.027,.032,.013,20),steel,x,.786,0);
+    box(group,x,.794,0,.037,.003,.007,black,false).rotation.y=.39;
+  }
+}
+
+function signalRack(group) {
+  const { steel, brass, black, rubber, iron, red } = stock;
+  // Common crosspieces lock the staggered glass cassettes into the guide rails.
+  for (const z of [-.213, -.027]) {
+    casing(group,-.04,.116,z,1.103,.068,.066,.01,steel);
+    for (const x of [-.25,.293]) casing(group,x,.15,z,.042,.11,.093,.008,black);
+  }
+  for (const x of [-.306,.398]) {
+    casing(group,x,.515,-.122,.026,.034,.282,.007,brass);
+  }
+  const rack = reverse(group,.092,.61,-.247);
+  rack.rotation.y+=.11;
+  const laminate = material(0x213c34,.58,.16,{normalMap:steel.normalMap,normalScale:new THREE.Vector2(.24,.24)});
+  casing(rack,0,0,.009,.759,.752,.022,.01,laminate);
+  for (const x of [-.354,.354]) for(const y of [-.348,.348]) fastener(rack,x,y,.02);
+  for (let i=-3;i<=3;i++) {
+    const y=i*.093;
+    for(const side of [-1,1]) {
+      const x=side*.251;
+      box(rack,x,y,.026,.111,.063,.013,rubber);
+      for(let j=-2;j<=2;j++) {
+        for(const row of [-1,1]) box(rack,x+j*.019,y+row*.034,.026,.008,.01,.009,steel,false);
+        const u=side*(.108+j*.006);
+        const v=y*.63+j*.006;
+        const w=y+j*.008;
+        tube(rack,[[side*.2,w,.021],[side*.162,w,.021],[u,v,.021],[side*.06,v,.021]],.0018,brass,4);
+      }
+    }
+  }
+  casing(rack,0,0,.034,.172,.439,.024,.009,black);
+  for(let i=-7;i<=7;i++) box(rack,0,i*.026,.055,.153,.012,.022,steel,false);
+  for (const [i,m] of [red,rubber,brass].entries()) {
+    const x=-.202+i*.028;
+    tube(rack,[[x,-.32,.032],[x,-.417,.053],[x+.03,-.46,.052],[x+.04,-.491,-.042]],.009,m,12);
+  }
+  casing(rack,-.173,-.309,.038,.114,.06,.047,.009,iron);
+}
+
+function scaleBack(group) {
+  const { black, brass, steel, iron } = stock;
+  const rear = reverse(group,0,.49,.023);
+  barrel(rear,0,0,.002,.175,.016,steel);
+  for(const side of [-1,1]) {
+    for(let i=-3;i<=3;i++) {
+      box(rear,side*.112,i*.019,.012,.054,.008,.004,black,false);
+    }
+    barrel(rear,side*.1,-.087,.017,.028,.027,iron);
+    fastener(rear,side*.1,-.087,.031,.015);
+    fastener(rear,side*.116,.084,.012,.013);
+    casing(group,side*.352,.061,-.284,.134,.056,.012,.004,steel);
+  }
+  for(let i=0;i<10;i++) {
+    const a=(i-4.5)*.12;
+    box(rear,.142*Math.sin(a),.142*Math.cos(a),.012,.004,.02,.004,brass,false).rotation.z=-a;
+  }
+  barrel(rear,0,.124,.054,.025,.141,brass);
+  fastener(rear,0,.124,.126,.017);
+}
+
 function opticalDetail(group) {
   const { steel, brass, iron, rubber } = stock;
   const turntable = turned(group, [[.354,0],[.354,.009],[.344,.017],[.344,.022],[0,.022]], .08,.09,-.04,steel,64);
@@ -51,10 +237,6 @@ function opticalDetail(group) {
     for (const z of [-.25, .25]) {
       add(group,new THREE.CylinderGeometry(.022,.022,.019,6), brass,x,.111,z);
     }
-  }
-  for (const x of [-.27,.37]) {
-    casing(group,x,.222,-.234,.035,.28,.05,.009,iron);
-    fastener(group,x,.34,-.204);
   }
   const support = new THREE.Group();
   support.position.set(.464,.193,.26);
@@ -106,6 +288,7 @@ function glove(group) {
 }
 
 function researchPlate(group) {
+  signalRack(group);
   const image = generateTeachingImage('fields', 32);
   const { coefficients } = haar2D(image, 32);
   const map = screenTexture(ctx => {
@@ -163,7 +346,7 @@ function researchPlate(group) {
   interfacePlate(front, map, 0, 0, .053, .68, .68);
   for (const x of [-.465, .465]) for (const y of [-.354, .354]) fastener(front,x,y,y>0?.05:.088);
   batch(front);
-  tube(group, [[-.50,.19,.15],[-.54,.079,.15],[-.46,.034,-.05],[-.24,.05,-.21]], .018, stock.brass, 12);
+  tube(group, [[-.56,.19,.02],[-.574,.174,-.11],[-.46,.164,-.194],[-.24,.127,-.21]], .015, stock.brass, 12);
 }
 
 function routeFrame(group) {
@@ -178,6 +361,7 @@ function routeFrame(group) {
 }
 
 function measuringScale(group) {
+  scaleBack(group);
   const dial = screenTexture(ctx => {
     ctx.fillStyle = '#dfd8bd';
     ctx.fillRect(0,0,256,256);
@@ -215,6 +399,15 @@ function measuringScale(group) {
 }
 
 function renderSpecimens(group) {
+  const rear = reverse(group,0,.035,-.312);
+  casing(rear,0,0,0,1.07,.046,.039,.009,stock.steel);
+  for (const x of [-.37,0,.37]) {
+    for(const side of [-1,1]) fastener(rear,x+side*.137,0,.024,.012);
+    barrel(rear,x,0,.024,.023,.021,stock.black,24);
+    barrel(rear,x,0,.038,.014,.012,stock.brass,12);
+    if(x!==0) tube(rear,[[x,0,.044],[x*.81,.104,.07],[x*.46,.111,.078],[x*.28,.133,.043],[x*.25,.15,0]],.011,stock.iron,12);
+  }
+  for(let i=0;i<6;i++) box(rear,0,.081+i*.027,.004,.142,.012,.005,stock.rubber,false);
   for (const x of [-.37,0,.37]) {
     casing(group,x,.038,.222,.236,.051,.016,.004,stock.steel);
     for (const side of [-1,1]) fastener(group,x+side*.101,.038,.232,.009);
@@ -223,6 +416,7 @@ function renderSpecimens(group) {
 }
 
 function cameraBellows(group) {
+  cameraBack(group);
   const { steel, rubber, iron, brass } = stock;
   for (let i = 0; i < 80; i++) {
     const a = i*Math.PI/40;

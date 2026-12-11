@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { createProjectorModel } from './projector.ts';
+import { makeHandling } from './handling.mjs';
 import { detailSpecimen } from './specimens.mjs';
 import { batch, box, makeExhibit, makeTitle, material, stock, tube } from './objects.mjs';
 
@@ -303,6 +304,7 @@ export function mountRoom({ room, canvas, grip, reveal, links }) {
     entry.bounds = new THREE.Box3();
     entry.activation = 0;
     entry.gesture = 0;
+    entry.handling = makeHandling(entry);
     entry.reaction = makeExhibitReaction(entry, scene);
     scene.add(entry.root);
     return [id, entry];
@@ -405,59 +407,82 @@ export function mountRoom({ room, canvas, grip, reveal, links }) {
     if (!frame && !opening?.leaving && (visible || opening) && !document.hidden && available) frame = requestAnimationFrame(draw);
   }
 
-  // Holding an illuminated object gives the eye time to settle on its mechanisms.
-  // A tap still goes straight through. The inspection gesture can continue into a passage.
+  // A hold or a deliberate drag lifts the real instrument out of its mount.
+  // Leave it under the light between grabs so a second turn starts where the last ended.
   const approachEye = new THREE.Vector3(), approachTarget = new THREE.Vector3();
   const roomEye = new THREE.Vector3(), roomLook = new THREE.Vector3();
-  let study, approach = 0, approachTime = 0;
+  const offsetVector = new THREE.Vector3(), beamTarget = new THREE.Vector3(), rimHome = reflected.position.clone();
+  let study, approach = 0, approachTime = 0, returning = false;
+
+  function startStudy(press) {
+    study = press.entry;
+    returning = false;
+    press.examined = true;
+    approachTime = performance.now() - 16;
+    room.classList.add('studying');
+    inspection.set(0,0);
+    study.handling.take();
+    wakeRoom();
+  }
 
   function endStudy() {
     if (!study) return;
+    study.handling.reset();
     study = null;
     approach = 0;
+    returning = false;
+    reflected.position.copy(rimHome);
     room.classList.remove('studying');
-    if (!opening && layout) {
+    canvas.classList.remove('over-object','inspecting');
+    if (layout) {
       resetCamera(layout);
       updateGrip();
+      placeGrip(breakerButton, service.hitBounds, service.breaker.matrixWorld);
       if (selected) placeGrip(reveal,selected.bounds);
     }
+    strip.shadow.needsUpdate = spot.shadow.needsUpdate = lightDirty = true;
+    schedule();
+  }
+
+  function putDown() {
+    if (!study || opening || returning) return;
+    returning = true;
+    study.handling.returnFromHere();
+    wakeRoom();
   }
 
   function examine(now, immediate) {
-    if (opening) return false;
-    const held = pendingClick && pendingClick.entry === selected && !pendingClick.label;
-    if (immediate) {
-      endStudy();
-      return false;
-    }
-    if (!study && held && now - pendingClick.start >= 235) {
-      study = selected;
-      pendingClick.examined = true;
-      approachTime = now - 16;
-      room.classList.add('studying');
-    }
-    if (!study) return held;
-    const forward = held && study === selected;
-    const step = clamp(now - approachTime, 0, 75);
+    if (opening || !study) return false;
+
+    const step = clamp(now - approachTime, 1, 75);
     approachTime = now;
-    approach = clamp(approach + (forward ? step / 645 : -step / 475), 0, 1);
+    const old = approach;
+    approach = immediate ? Number(!returning) : clamp(approach + (returning ? -step / 540 : step / 625), 0, 1);
     if (!approach) {
       endStudy();
-      return false;
+      return true;
     }
     const t = THREE.MathUtils.smootherstep(approach,0,1);
+    const heldObject = study.handling;
+    const changed = heldObject.update(t, step / 1000, returning, immediate);
     const tall = study.id === 'motion' || study.id === 'crux';
     const scale = study.root.scale.x;
-    approachTarget.copy(study.root.position);
-    approachTarget.y += (tall ? .655 : .44) * scale;
-    approachTarget.z += .11 * scale;
-    const offset = study.root.position.x > 3 ? -.43 : .46;
-    const distance = Math.max(tall ? 2.51 : 2.22, 1.92 / camera.aspect);
-    approachEye.set(offset - .21 * inspection.x, .43 + inspection.y * .19, distance).multiplyScalar(scale).add(approachTarget);
+    approachTarget.copy(heldObject.center);
+    approachTarget.y += study.id === 'research' ? .252 : .18;
+    approachTarget.z += .194;
+    approachTarget.multiplyScalar(scale).add(study.root.position);
+    const offset = study.root.position.x > 3 ? -.22 : .24;
+    const deep = study.id === 'research';
+    const distance = Math.max(tall ? 2.67 : deep ? 2.69 : 2.34, (tall || deep ? 2.38 : 2.10) / camera.aspect);
+    approachEye.set(offset, .35, distance).multiplyScalar(scale).add(approachTarget);
     camera.position.copy(roomEye.set(...layout.eye)).lerp(approachEye,t);
     camera.lookAt(roomLook.set(...layout.look).lerp(approachTarget,THREE.MathUtils.smoothstep(t,0,.90)));
     camera.updateMatrixWorld();
-    return approach < 1;
+    // A fixed glancing light across the object reveals the changing surface normals.
+    reflected.position.copy(approachTarget).add(offsetVector.set(1.38,1.12,-.61)).lerp(rimHome,1-t);
+    if (old !== approach) refreshLight();
+    if (changed) strip.shadow.needsUpdate = spot.shadow.needsUpdate = true;
+    return approach < 1 || heldObject.moving;
   }
 
   function resetCamera(view) {
@@ -488,6 +513,10 @@ export function mountRoom({ room, canvas, grip, reveal, links }) {
     const next = width / height < .92 ? SETUPS.tall : SETUPS.wide;
     camera.aspect = width / height;
     if (opening && next !== layout) cancelEntry();
+    if (study && next !== layout) {
+      if (pendingClick) finishPointer({pointerId: pendingClick.id}, false);
+      endStudy();
+    }
     if (!opening) resetCamera(next);
     else camera.updateProjectionMatrix();
     const [shadowSize, particles] = next === SETUPS.tall ? [1536, 1080] : [2048, 1850];
@@ -568,13 +597,15 @@ export function mountRoom({ room, canvas, grip, reveal, links }) {
   function refreshLight() {
     const lift = Math.max(0, position.y - projectorBase.y);
     // Seat the lowest levelling foot on the bench when the barrel tilts up.
-    matrix.lookAt(position,liftedAim,UP);
+    beamTarget.copy(liftedAim);
+    if (study) beamTarget.lerp(approachTarget, THREE.MathUtils.smootherstep(approach,0,1));
+    matrix.lookAt(position,beamTarget,UP);
     const axes = matrix.elements;
     const heel = .22*axes[5] + .15*Math.abs(axes[9]) + .24*Math.abs(axes[1]);
     footing.copy(position);
     footing.y = layout.bench[1] + .095 + heel * layout.projectorScale + lift;
     projector.position.copy(footing);
-    matrix.lookAt(footing, liftedAim, UP);
+    matrix.lookAt(footing, beamTarget, UP);
     projector.quaternion.setFromRotationMatrix(matrix);
     projector.rotateZ(angle);
     projector.updateMatrixWorld(true);
@@ -584,15 +615,15 @@ export function mountRoom({ room, canvas, grip, reveal, links }) {
     projectorShade.material.opacity = .76 * Math.exp(-lift * 3.5);
     strip.shadow.needsUpdate = true;
     source.copy(LENS).applyMatrix4(projector.matrixWorld);
-    direction.subVectors(liftedAim, source).normalize();
+    direction.subVectors(beamTarget, source).normalize();
     spot.angle = aperture;
     spot.shadow.radius = 1.7 + aperture * 7.3;
     // Meter against the actual throw so nearby metal retains specular detail.
-    const throwDistance = source.distanceTo(liftedAim);
-    const flux = 2.95 + THREE.MathUtils.smoothstep(-liftedAim.z, 3.2, 4.28) * 1.42;
+    const throwDistance = source.distanceTo(beamTarget);
+    const flux = 2.95 + THREE.MathUtils.smoothstep(-beamTarget.z, 3.2, 4.28) * 1.42;
     spot.intensity = clamp(throwDistance * throwDistance * flux, 55, 480) * (.197 / aperture) ** .43;
     spot.position.copy(source);
-    spot.target.position.copy(liftedAim);
+    spot.target.position.copy(beamTarget);
     const depth = Math.min(14, (-4.50 - source.z) / Math.min(-.15, direction.z));
     const rim = Math.tan(spot.angle) * depth;
     beam.scale.set(rim, depth, rim);
@@ -646,12 +677,12 @@ export function mountRoom({ room, canvas, grip, reveal, links }) {
     if (opening) {
       opening.progress = immediate ? 1 : passage.position(opening, now);
     }
-    const approaching = examine(now, immediate);
-    const reacting = animateSpecimens(dt, immediate);
     const elapsed = lastFrame ? now - lastFrame : 16;
+    const approaching = examine(now, immediate);
+    const reacting = animateSpecimens(Math.min(60,elapsed), immediate);
     if (!immediate) particleTime += Math.min(82, elapsed) * .001;
     lastFrame = now;
-    const frantic = !immediate && (grab?.moved || pendingClick?.moved || opening || moving || focusing || paperInLastShadow);
+    const frantic = !immediate && (grab?.moved || study?.handling.moving || opening || moving || focusing || paperInLastShadow);
     if (frantic) lastDemand = now;
     slowFrames = frantic && elapsed > 28 ? slowFrames + 1 : 0;
     if (resolutionPenalty === 1 && slowFrames >= 5) {
@@ -694,7 +725,8 @@ export function mountRoom({ room, canvas, grip, reveal, links }) {
     beam.material.uniforms.tint.value.copy(whiteHaze).lerp(warmHaze, power).multiplyScalar(1 - .87 * close);
     uniforms.tint.value.copy(whiteHaze).lerp(warmHaze,power);
     lensGlow.material.color.copy(spot.color);
-    renderer.toneMappingExposure = 1.23 - .135 * close;
+    renderer.toneMappingExposure = 1.23 - .145 * close;
+    scene.environmentIntensity = .62 + .23 * close;
     glows.ceiling.forEach((light, i) => { light.material.opacity = (i ? .29 : .61) * (1 - .92 * power); });
     architecture.userData.fluorescent.emissiveIntensity = 1.4 - power * 1.32;
     ambient.intensity = .42 - .14 * power;
@@ -703,7 +735,7 @@ export function mountRoom({ room, canvas, grip, reveal, links }) {
     kick.intensity = 45 + 59 * power;
     blueSpill.intensity = 26 - 16 * power;
     frontBounce.intensity = 38 - 15 * power;
-    reflected.intensity = 14 - 9 * power;
+    reflected.intensity = THREE.MathUtils.lerp(14 - 9 * power, 6.8 - power * 1.2, approach);
     bounce.intensity = 5.5 + 7.5 * power;
     driftFragments(particleTime, source, direction);
     renderer.render(scene, camera);
@@ -733,8 +765,8 @@ export function mountRoom({ room, canvas, grip, reveal, links }) {
       entry.activation = Math.abs(difference) < .003 ? target : previous + difference * blend;
       if (!entry.activation && !previous) continue;
 
-      const drag = pendingClick?.entry === entry ? pendingClick : null;
-      let goal = drag?.progress ?? 0;
+      const hand = entry === study ? entry.handling : null;
+      let goal = hand && !returning ? .24 + .48 * hand.activity : 0;
       if (opening?.entry === entry) {
         goal = opening.startGesture + (1 - opening.startGesture) * THREE.MathUtils.smoothstep(opening.progress, 0, .69);
       }
@@ -743,13 +775,22 @@ export function mountRoom({ room, canvas, grip, reveal, links }) {
       response.power = entry.activation;
       response.progress = entry.gesture;
       response.time = particleTime;
-      response.x = focused ? inspection.x : 0;
-      response.y = focused ? inspection.y : 0;
+      response.x = hand ? Math.sin(hand.angle) * approach : focused ? inspection.x : 0;
+      response.y = hand ? -Math.sin(hand.tilt) * approach : focused ? inspection.y : 0;
+      response.speed = hand && !returning && !opening ? hand.rotationSpeed : 0;
+      response.tilt = hand ? hand.tilt * approach : 0;
+      response.inHand = Boolean(hand);
       response.side = response.x ? Math.sign(response.x) : (entry.side ?? 1);
       response.lastSide = entry.side ?? 1;
       entry.reaction.update(response);
 
-      // The rigs stay bolted down. Only the objects and their mechanisms respond.
+      if (hand) {
+        if (entry.activation !== previous || Math.abs(gap) > .004) {
+          spot.shadow.needsUpdate = strip.shadow.needsUpdate = animating = true;
+        }
+        continue;
+      }
+      // Outside inspection the object only leans toward the edge of the light.
       const lift = entry.id === 'rendering' ? entry.activation * .024 : 0;
       const yaw = entry.activation * response.x * (entry.id === 'optics' ? .28 : .11);
       const pitch = entry.activation * response.y * .08;
@@ -859,7 +900,7 @@ export function mountRoom({ room, canvas, grip, reveal, links }) {
         best = alignment;
       }
     }
-    if (!opening) select(closest);
+    if (!opening && !study && !pendingClick) select(closest);
     if (selected) placeGrip(reveal, selected.bounds);
   }
 
@@ -941,9 +982,8 @@ export function mountRoom({ room, canvas, grip, reveal, links }) {
   function startOpening(entry, side) {
     if (!entry || opening) return;
     entry.side = side || 1;
-    opening = passage.begin(entry, performance.now());
+    opening = passage.begin(entry, performance.now(), study === entry);
     opening.startClose = approach;
-    endStudy();
     opening.startGesture = Math.min(entry.gesture, .78);
     if (!stillsOnly()) {
       passage.cover();
@@ -969,6 +1009,7 @@ export function mountRoom({ room, canvas, grip, reveal, links }) {
     if (entry.id === 'vision') {
       document.getElementById('project-index').open = true;
       opening = null;
+      endStudy();
       resetCamera(layout);
       lightDirty = true;
       destination.click();
@@ -997,7 +1038,18 @@ export function mountRoom({ room, canvas, grip, reveal, links }) {
   room.addEventListener('pointerdown', event => {
     if (!available || opening || pendingClick || event.button !== 0 || !inScene(event.target)) return;
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    if (study) endStudy();
+    if (study) {
+      if (returning) return;
+      event.preventDefault();
+      ray(event);
+      pendingClick = { id: event.pointerId, x: event.clientX, y: event.clientY, entry: study,
+        side: study.side || 1, close: true, hit: study.handling.hit(raycaster.ray), start: performance.now() };
+      study.handling.take();
+      canvas.setPointerCapture(event.pointerId);
+      canvas.classList.add('inspecting');
+      wakeRoom();
+      return;
+    }
     if (grab) {
       if (event.pointerType === 'touch' && !pinch && grab.id !== event.pointerId) {
         pinch = { id: event.pointerId, x: event.clientX, y: event.clientY,
@@ -1043,6 +1095,10 @@ export function mountRoom({ room, canvas, grip, reveal, links }) {
       const box = reveal.getBoundingClientRect();
       const side = event.clientX < box.left + box.width * .5 ? -1 : 1;
       pendingClick = { id: event.pointerId, x: event.clientX, y: event.clientY, entry: selected, label, side, start: performance.now(), hit: reveal.contains(event.target) };
+      const press = pendingClick;
+      if (!label) press.hold = setTimeout(() => {
+        if (pendingClick === press && !study && selected === press.entry && !opening) startStudy(press);
+      }, 235);
       wakeRoom();
       canvas.setPointerCapture(event.pointerId);
     }
@@ -1054,14 +1110,16 @@ export function mountRoom({ room, canvas, grip, reveal, links }) {
       finishPointer(event, false);
     }
     ray(event);
-    if (event.isPrimary) service.steerPaper(raycaster.ray);
+    if (event.isPrimary && !study) service.steerPaper(raycaster.ray);
     const inspecting = pendingClick?.id === event.pointerId && pendingClick.entry === selected;
     if (inspecting) {
       const dx = event.clientX - pendingClick.x;
       const dy = event.clientY - pendingClick.y;
       if (Math.hypot(dx, dy) < 7 && !pendingClick.moved) return;
       pendingClick.moved = true;
-      pendingClick.progress = selected.reaction.gesture(dx, dy);
+      if (pendingClick.label) return;
+      if (!study) startStudy(pendingClick);
+      study.handling.drag(dx, dy, Math.min(width, height), performance.now());
       if (Math.abs(dx) > 4) pendingClick.side = Math.sign(dx);
       selected.side = pendingClick.side;
       canvas.classList.add('inspecting');
@@ -1073,8 +1131,11 @@ export function mountRoom({ room, canvas, grip, reveal, links }) {
         bursts.emit('wake', burstPoint, particleTime, .58);
         lastPuff = particleTime;
       }
-      inspection.set(clamp(dx / 88, -1.4, 1.4), clamp(-dy / 78, -1, 1));
       wakeRoom();
+      return;
+    }
+    if (study) {
+      if (!pendingClick) canvas.classList.toggle('over-object',study.handling.hit(raycaster.ray));
       return;
     }
     if (pinch?.id === event.pointerId) {
@@ -1138,6 +1199,11 @@ export function mountRoom({ room, canvas, grip, reveal, links }) {
       event.preventDefault();
       return;
     }
+    if (study && !returning) {
+      event.preventDefault();
+      if (!pendingClick && Math.abs(event.deltaY) > 1) putDown();
+      return;
+    }
     if (!grab) return;
     event.preventDefault();
     const step = event.deltaMode === 0 ? .00033 : .027;
@@ -1172,14 +1238,18 @@ export function mountRoom({ room, canvas, grip, reveal, links }) {
     }
     if (pendingClick?.id === id) {
       const press = pendingClick;
+      clearTimeout(press.hold);
       pendingClick = null;
       canvas.classList.remove('inspecting');
       inspection.set(0, 0);
-      if (released && press.entry === selected) {
-        const moved = Math.hypot(event.clientX - press.x, event.clientY - press.y);
-        ray(event);
-        if (press.progress >= 1 ||
-            (!press.examined && !press.moved && moved < 10 && (press.hit || overSelected()))) startOpening(press.entry, press.side);
+      const now = performance.now();
+      if (study && press.moved) study.handling.letGo(now, !released || stillsOnly());
+      if (released && press.entry === selected && !press.moved && !press.examined &&
+          Math.hypot(event.clientX - press.x, event.clientY - press.y) < 9) {
+        if (press.close) {
+          if (!press.hit) putDown();
+          else if (now - press.start < 340) startOpening(press.entry, press.side);
+        } else if (press.hit || overSelected()) startOpening(press.entry, press.side);
       }
       wakeRoom();
     }
@@ -1200,7 +1270,7 @@ export function mountRoom({ room, canvas, grip, reveal, links }) {
   canvas.addEventListener('pointerleave', () => canvas.classList.remove('over-projector', 'over-object'));
 
   breakerButton.addEventListener('click', () => {
-    if (!available || opening || grab) return;
+    if (!available || opening || grab || study) return;
     servicePower = !servicePower;
     breakerButton.setAttribute('aria-pressed', String(servicePower));
     wakeRoom();
@@ -1215,6 +1285,7 @@ export function mountRoom({ room, canvas, grip, reveal, links }) {
     if (event.key !== 'Escape') return;
     if (pendingClick) finishPointer({ pointerId: pendingClick.id }, false);
     if (opening) cancelEntry();
+    else putDown();
   });
   window.addEventListener('pageshow', event => {
     if (event.persisted) cancelEntry();

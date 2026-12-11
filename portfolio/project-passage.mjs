@@ -233,9 +233,15 @@ export function makeProjectPassage(room, camera) {
   }
 
   return {
-    begin(entry, start) {
+    begin(entry, start, inHand) {
       const treatment = config[entry.id];
-      entry.work.localToWorld(point.set(...treatment.anchor));
+      point.set(...treatment.anchor);
+      if (inHand) {
+        // From the back, travel into the visible casing rather than an occluded front dial.
+        const facing = Math.cos(entry.handling.angle) * Math.cos(entry.handling.tilt);
+        point.lerp(entry.handling.center, 1 - smooth(facing, .12, .90));
+      }
+      entry.work.localToWorld(point);
       const [x,y] = treatment.arc;
       const from = camera.position.clone();
       const end = point.clone().add(new THREE.Vector3(x, y + .12, 1.06));
